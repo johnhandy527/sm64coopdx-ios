@@ -10,7 +10,15 @@
 
 <!-- coderabbit-ai-generated-section:v1:eaa6b52bfb2cb4c4e958a7a04c44112872743599bacf637ec9eb4fb9f5e296c7 -->
 
-The **Build iOS IPA** GitHub Actions workflow runs `fastlane ios unsigned_ipa` on a GitHub-hosted Intel macOS runner with Xcode. Fastlane runs the existing build script, which targets arm64 iPhone devices; the workflow installs the required desktop build tools, downloads and verifies SDL 2.32.10, applies the included iOS patches, and uploads `sm64coopdx-ios-unsigned` as an Actions artifact. The unsigned IPA must be signed with a sideloading tool before installation; supply your own ROM on the device at first launch.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e0e7176c41b729636e80113755f5ab86a837259d6b0d9175fb37f1a3afbb4c5c -->
+
+The **Build iOS IPA** GitHub Actions workflow runs `fastlane ios unsigned_ipa` on macOS with Xcode. Fastlane runs the existing build script, which targets arm64 iPhone devices; the workflow installs the required desktop build tools, downloads and verifies SDL 2.32.10, applies the included iOS patches, and uploads `sm64coopdx-ios-unsigned` as an Actions artifact. The unsigned IPA must be signed with a sideloading tool before installation; supply your own ROM on the device at first launch.
+
+On the task branch, a commit containing `[build-ios]` uses GitHub-hosted Intel macOS. A commit containing `[warpbuild-ios]` uses `warp-macos-26-arm64-6x`, which requires the WarpBuild GitHub app to be connected to this repository and can incur WarpBuild charges. After this workflow exists on the default branch, manual runs can choose either provider.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

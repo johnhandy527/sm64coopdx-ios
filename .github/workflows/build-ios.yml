@@ -2,6 +2,14 @@ name: Build iOS IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner provider
+        type: choice
+        options:
+          - github
+          - warpbuild
+        default: github
   push:
     branches:
       - coderabbit/ios-build-time-trial-mode/c49a8aab
@@ -12,8 +20,8 @@ permissions:
 jobs:
   build-ios:
     # Only a deliberate build commit can start a runner on push.
-    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build-ios]') }}
-    runs-on: macos-15-intel
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build-ios]') || contains(github.event.head_commit.message, '[warpbuild-ios]') }}
+    runs-on: ${{ (inputs.runner == 'warpbuild' || contains(github.event.head_commit.message, '[warpbuild-ios]')) && 'warp-macos-26-arm64-6x' || 'macos-15-intel' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
