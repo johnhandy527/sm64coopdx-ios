@@ -2,12 +2,16 @@
 
 # Build the iOS IPA
 
-The **Build iOS IPA** workflow is manually dispatched and requires a trusted, self-hosted Apple Silicon runner labeled `ios-build`, with Xcode selected and its iOS SDK installed. Install CMake, GNU make, pkg-config, SDL2, GLEW, and GLFW with Homebrew (`brew install cmake make pkg-config sdl2 glew glfw`). The runner must have access to GitHub and be configured so these tools and Homebrew are on its PATH.
+<!-- coderabbit-ai-generated:v1 -->
 
-Place a legally obtained US `.z64` ROM outside the checkout, readable by the runner, and set the repository variable `IOS_BASEROM_PATH` to its absolute path. The workflow checks its SHA-1 against `sm64.us.sha1`, copies it temporarily for the build, and removes that copy afterward. Use this runner only for trusted workflow revisions. The workflow downloads and verifies SDL 2.32.10, applies the included iOS patches, and uploads `sm64coopdx-ios-unsigned` as an Actions artifact. The IPA must be signed with a sideloading tool before installation; the device still needs its own ROM on first launch.
+<!-- coderabbit-ai-generated-section:v1:fe85fdeea45a7e7d174dd590db733a5da2d1dcc05a7f80308709c05abe28b01b -->
 
-For a local build, place the US ROM at `baserom.us.z64` and extract the verified SDL 2.32.10 release source into `lib/SDL2-source`, then run `./build_ios.sh all` on macOS. The expected SDL archive SHA-256 is `5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165`.
+The **Build iOS IPA** workflow runs on a GitHub-hosted Apple Silicon macOS runner with Xcode. It installs the required desktop build tools, downloads and verifies SDL 2.32.10, applies the included iOS patches, and uploads `sm64coopdx-ios-unsigned` as an Actions artifact. The unsigned IPA must be signed with a sideloading tool before installation; supply your own ROM on the device at first launch.
 
+The hosted build generates its source assets without a ROM, so no ROM upload is required. For a local build, place the US ROM at `baserom.us.z64` and extract the verified SDL 2.32.10 release source into `lib/SDL2-source`, then run `./build_ios.sh all` on macOS. To build without a ROM locally, run `IOS_BUILD_WITHOUT_ROM=1 ./build_ios.sh all`. The expected SDL archive SHA-256 is `5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165`.
+
+
+<!-- /coderabbit-ai-generated:v1 -->
 ## Time Trial
 
 <!-- coderabbit-ai-generated:v1 -->

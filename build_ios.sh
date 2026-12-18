@@ -38,7 +38,7 @@ check_prerequisites() {
         exit 1
     fi
 
-    if [ ! -f "baserom.us.z64" ]; then
+    if [ "${IOS_BUILD_WITHOUT_ROM:-0}" != "1" ] && [ ! -f "baserom.us.z64" ]; then
         echo "Error: baserom.us.z64 not found in repo root."
         echo "Place your base ROM as baserom.us.z64 before building."
         exit 1

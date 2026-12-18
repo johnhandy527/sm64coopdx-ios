@@ -11,12 +11,15 @@ permissions:
 
 jobs:
   build-ios:
-    # Only a deliberate build commit can start the self-hosted runner on push.
+    # Only a deliberate build commit can start a runner on push.
     if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build-ios]') }}
-    runs-on: [self-hosted, macOS, ARM64, ios-build]
+    runs-on: macos-26
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: brew install make pkg-config sdl2 glew glfw
 
       - name: Prepare SDL2 source
         shell: bash
@@ -33,21 +36,10 @@ jobs:
 
       - name: Build unsigned IPA
         shell: bash
-        env:
-          IOS_BASEROM_PATH: ${{ vars.IOS_BASEROM_PATH }}
         run: |
           set -euo pipefail
-          test -n "$IOS_BASEROM_PATH" && test -f "$IOS_BASEROM_PATH" || {
-            echo 'Set the IOS_BASEROM_PATH repository variable to the US ROM on the runner.' >&2
-            exit 1
-          }
-          expected="$(awk '{print $1}' sm64.us.sha1)"
-          actual="$(shasum -a 1 "$IOS_BASEROM_PATH" | awk '{print $1}')"
-          test "$actual" = "$expected" || { echo 'Incorrect US ROM hash.' >&2; exit 1; }
-          cp "$IOS_BASEROM_PATH" baserom.us.z64
-          trap 'rm -f baserom.us.z64' EXIT
           xcodebuild -version
-          ./build_ios.sh all
+          IOS_BUILD_WITHOUT_ROM=1 ./build_ios.sh all
           test -f sm64coopdx.ipa
 
       - name: Upload IPA
