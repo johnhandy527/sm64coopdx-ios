@@ -180,7 +180,7 @@ end
 -- Each packet is below the engine's bytestring limit; received data is never saved.
 local NET_MAGIC, NET_CHUNK, NET_LIMIT = 'TTM1', 1020, 32 * 1024 * 1024
 local netTick, attemptSerial, nextPeer = 0, 0, 0
-local outgoing = {}
+local outgoing, recentRequests = {}, {}
 
 local function peer_index(global)
     for i = 1, MAX_PLAYERS - 1 do
@@ -200,12 +200,31 @@ end
 local function receive_ghost_packet(data)
     if type(data) ~= 'string' or #data < 5 or data:sub(1, 4) ~= NET_MAGIC then return end
     local kind = data:sub(5, 5)
-    if kind == 'R' then
+    if kind == 'R' or kind == 'X' then
         if #data ~= 12 then return end
         local sender, course, token = string.unpack('<I1I2I4', data, 6)
         local index = peer_index(sender)
-        if not index or course == COURSE_NONE or gNetworkPlayers[index].currCourseNum ~= course then return end
+        if not index or course == COURSE_NONE then return end
+        if kind == 'R' and gNetworkPlayers[index].currCourseNum ~= course then return end
+        local recent = recentRequests[sender]
+        if recent and token ~= recent.token then
+            local distance = (token - recent.token) % 0x100000000
+            if distance >= 0x80000000 then return end
+            recent = nil
+        end
+        if recent and recent.course ~= course then return end
+        if not recent then
+            recent = { course = course, token = token, cancelled = false }
+            recentRequests[sender] = recent
+            outgoing[sender] = nil
+        end
         local job = outgoing[sender]
+        if kind == 'X' then
+            recent.cancelled = true
+            if job and job.course == course and job.token == token then outgoing[sender] = nil end
+            return
+        end
+        if recent.cancelled then return end
         if job and job.course == course and job.token == token then return end
         outgoing[sender] = { course = course, token = token, stars = course_stars(course), index = 1, sent = 0 }
         return
@@ -291,6 +310,10 @@ local function update_ghost_network()
         local i = (nextPeer + n - 1) % (MAX_PLAYERS - 1) + 1
         local player = gNetworkPlayers[i]
         local job = player and player.connected and outgoing[player.globalIndex]
+        if job and player.currCourseNum ~= job.course then
+            outgoing[player.globalIndex] = nil
+            job = nil
+        end
         if job then
             nextPeer = i
             while not job.current and job.index <= #job.stars do
@@ -317,14 +340,30 @@ local function update_ghost_network()
     for global in pairs(outgoing) do
         if not peer_index(global) then outgoing[global] = nil end
     end
+    for global in pairs(recentRequests) do
+        if not peer_index(global) then recentRequests[global] = nil end
+    end
+end
+
+local function finish_attempt()
+    if not attempt then return end
+    for global, peer in pairs(attempt.peers) do
+        local index = peer_index(global)
+        if index then
+            network_send_bytestring_to(index, true, NET_MAGIC .. 'X' .. string.pack('<I1I2I4',
+                gNetworkPlayers[0].globalIndex, attempt.course, peer.token))
+        end
+    end
+    attempt = nil
 end
 
 local function on_level_init()
     local np = gNetworkPlayers[0]
     local course = np.currCourseNum
     if course == COURSE_NONE or np.currLevelNum == LEVEL_ENDING then
-        attempt = nil
+        finish_attempt()
     elseif not attempt or attempt.course ~= course then
+        finish_attempt()
         local selected = np.currActNum and np.currActNum - 1 or -1
         local source = mod_storage_load('ghost_source') or 'auto'
         local ghosts = source ~= 'imported' and load_course_ghosts(course) or {}
@@ -390,11 +429,11 @@ local function on_interact(m, obj, interaction, interacted)
         mod_storage_save(string.format('course_%d_ghost_star', attempt.course), tostring(star))
     end
     result = { frames = frames, best = best }
-    attempt = nil
+    finish_attempt()
 end
 
 local function on_death()
-    attempt = nil
+    finish_attempt()
     result = nil
 end
 

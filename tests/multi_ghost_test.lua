@@ -1,6 +1,6 @@
 local clients, queue = {}, {}
 local reorderChunks, heldChunk, droppedChunk = false, nil, false
-local dropOneChunk = false
+local dropOneChunk, dataPackets = false, 0
 local FRAME = '<fffhhhiiiHH'
 local function replay(x, level, count)
     return 'TTG1' .. string.pack('<I4', count) .. string.rep(
@@ -71,6 +71,7 @@ local function make_client(global, savedFiles)
         local peer = assert(e.gNetworkPlayers[index])
         local packet = { to = peer.globalIndex, data = data }
         if data:sub(1, 5) == 'TTM1D' then
+            dataPackets = dataPackets + 1
             local _, _, _, _, frames, seq = string.unpack('<I1I2I4I1I4I2', data, 6)
             if dropOneChunk and not droppedChunk and seq == 1 then droppedChunk = true; return end
             if reorderChunks and frames * string.packsize(FRAME) > 1020 then
@@ -173,9 +174,43 @@ connect(g, h, 1); connect(h, g, 1)
 g.hooks[g.env.HOOK_ON_LEVEL_INIT](); h.hooks[h.env.HOOK_ON_LEVEL_INIT]()
 for _ = 1, 650 do step({g, h}) end
 assert(positions(g)['22:700'])
+-- Every truncated prefix of a valid data packet must be rejected safely.
+local packet = 'TTM1D' .. string.pack('<I1I2I4I1I4I2', 22, 1, 1, 9, 1, 1)
+    .. string.rep('x', string.packsize(FRAME))
+for size = 0, #packet - 1 do
+    assert(pcall(g.hooks[g.env.HOOK_ON_PACKET_BYTESTRING_RECEIVE], packet:sub(1, size)))
+end
+-- A finished attempt cancels a long transfer, even if cancel arrives first.
+clients, queue, dataPackets = {}, {}, 0
+local j = make_client(23, {})
+local k = make_client(24, { ['ghost-1-0.bin'] = replay(800, 1, 18000) })
+connect(j, k, 1); connect(k, j, 1)
+j.hooks[j.env.HOOK_ON_LEVEL_INIT](); k.hooks[k.env.HOOK_ON_LEVEL_INIT]()
+j.hooks[j.env.HOOK_UPDATE]() -- enqueue request
+j.hooks[j.env.HOOK_ON_DEATH]() -- enqueue cancellation after request
+deliver_reversed() -- cancellation is received first
+for _ = 1, 10 do step({j, k}) end
+assert(dataPackets == 0)
+-- A delayed request cannot replace a newer transfer.
+queue = {}
+k.hooks[k.env.HOOK_ON_PACKET_BYTESTRING_RECEIVE]('TTM1R' .. string.pack('<I1I2I4', 23, 1, 100))
+k.hooks[k.env.HOOK_ON_PACKET_BYTESTRING_RECEIVE]('TTM1R' .. string.pack('<I1I2I4', 23, 1, 99))
+k.hooks[k.env.HOOK_UPDATE]()
+local sentToken
+for _, packet in ipairs(queue) do
+    if packet.data:sub(1, 5) == 'TTM1D' then
+        local _, _, token = string.unpack('<I1I2I4', packet.data, 6)
+        sentToken = token
+    end
+end
+assert(sentToken == 100)
+
 -- Requests for a course the requesting peer has not entered are ignored.
 queue = {}
-h.hooks[h.env.HOOK_ON_PACKET_BYTESTRING_RECEIVE]('TTM1R' .. string.pack('<I1I2I4', 21, 2, 42))
-h.hooks[h.env.HOOK_UPDATE]()
-assert(#queue == 0)
+k.env.gNetworkPlayers[1].connected = false
+k.hooks[k.env.HOOK_UPDATE]()
+k.env.gNetworkPlayers[1].connected = true
+k.hooks[k.env.HOOK_ON_PACKET_BYTESTRING_RECEIVE]('TTM1R' .. string.pack('<I1I2I4', 23, 2, 42))
+k.hooks[k.env.HOOK_UPDATE]()
+for _, packet in ipairs(queue) do assert(packet.data:sub(1, 5) ~= 'TTM1D' and packet.data:sub(1, 5) ~= 'TTM1E') end
 print('Multi-ghost session tests passed')
