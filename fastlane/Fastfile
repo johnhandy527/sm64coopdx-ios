@@ -1,0 +1,11 @@
+default_platform(:ios)
+
+platform :ios do
+  desc "Build an unsigned iPhone IPA without a bundled ROM"
+  lane :unsigned_ipa do
+    Dir.chdir(File.expand_path("..", __dir__)) do
+      sh("env", "IOS_BUILD_WITHOUT_ROM=1", "./build_ios.sh", "all")
+      UI.user_error!("The build did not create sm64coopdx.ipa") unless File.file?("sm64coopdx.ipa")
+    end
+  end
+end
