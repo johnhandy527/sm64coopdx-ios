@@ -223,11 +223,14 @@ include_directories(${GAME_ROOT}/lib/lua/include)
 # iOS Objective-C sources
 set(IOS_OBJC_FILES
     ${GAME_ROOT}/src/pc/platform_ios.m
+    ${GAME_ROOT}/platform/ios/mod_manager.m
 )
+set_source_files_properties(${GAME_ROOT}/platform/ios/mod_manager.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 
 set(ASSET_CATALOG ${GAME_ROOT}/platform/ios/Assets.xcassets)
 
-add_executable(sm64coopdx MACOSX_BUNDLE ${ALL_SOURCES} ${IOS_OBJC_FILES} ${ASSET_CATALOG})
+add_executable(sm64coopdx MACOSX_BUNDLE ${ALL_SOURCES} ${IOS_OBJC_FILES}
+    ${GAME_ROOT}/platform/ios/mod_package.c ${ASSET_CATALOG})
 
 # CMake maps Resources/mods to mods at the root of an iOS bundle.
 target_sources(sm64coopdx PRIVATE ${GAME_ROOT}/mods/time-trial.lua)
@@ -285,6 +288,7 @@ target_link_libraries(sm64coopdx
     "-framework OpenGLES"
     "-framework Foundation"
     "-framework UIKit"
+    "-framework WebKit"
     "-framework AudioToolbox"
     "-framework CoreAudio"
     "-framework GameController"

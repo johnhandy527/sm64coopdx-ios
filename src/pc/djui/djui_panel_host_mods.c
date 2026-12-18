@@ -224,9 +224,24 @@ static void djui_panel_menu_refresh(UNUSED struct DjuiBase* base) {
     }
 }
 
+#ifdef TARGET_IOS
+static void djui_mod_manager_installed(void) {
+    djui_base_destroy_children(&sModLayout->base);
+    mods_refresh_local();
+    mods_update_selectable();
+    djui_panel_host_mods_add_mods(&sModLayout->base);
+    djui_paginated_calculate_height(sModPaginated);
+}
+
+static void djui_mod_website_open(UNUSED struct DjuiBase* caller) {
+    if (gNetworkType != NT_NONE || gModRefreshThread.state == RUNNING) { return; }
+    platform_ios_open_mod_manager(fs_get_write_path(MOD_DIRECTORY), djui_mod_manager_installed);
+}
+#else
 static void djui_mod_website_open(UNUSED struct DjuiBase* caller) {
     open_url("https://mods.sm64coopdx.com/mods/");
 }
+#endif
 
 static void djui_mod_folder_open(UNUSED struct DjuiBase* caller) {
     open_folder(fs_get_write_path("/mods"));
@@ -266,7 +281,12 @@ void djui_panel_host_mods_create(struct DjuiBase* caller) {
                 djui_base_set_size(&sBackButton->base, 0.485f, 45);
                 djui_base_set_size(&sRefreshButton->base, 0.485f, 45);
 
-                struct DjuiButton* button1 = djui_button_left_create(&rect2->base, DLANG(HOST_MODS, BROWSE_MODS), DJUI_BUTTON_STYLE_NORMAL, djui_mod_website_open);
+#ifdef TARGET_IOS
+                const char* browseLabel = DLANG(HOST_MODS, MOD_MANAGER);
+#else
+                const char* browseLabel = DLANG(HOST_MODS, BROWSE_MODS);
+#endif
+                struct DjuiButton* button1 = djui_button_left_create(&rect2->base, browseLabel, DJUI_BUTTON_STYLE_NORMAL, djui_mod_website_open);
                 struct DjuiButton* button2 = djui_button_right_create(&rect2->base, DLANG(HOST_MODS, OPEN_MOD_FOLDER), DJUI_BUTTON_STYLE_NORMAL, djui_mod_folder_open);
                 djui_base_set_size(&button1->base, 0.485f, 45);
                 djui_base_set_size(&button2->base, 0.485f, 45);

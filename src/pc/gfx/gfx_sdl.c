@@ -237,6 +237,18 @@ bool gfx_sdl_check_opengl_compatibility(void) {
 }
 
 static void gfx_sdl_main_loop(void (*run_one_game_iter)(void)) {
+#ifdef TARGET_IOS
+    if (platform_ios_mod_manager_active()) {
+        // Keep UIKit responsive without sending web view input to the game menu.
+        if (kb_all_keys_up) { kb_all_keys_up(); }
+        SDL_PumpEvents();
+        SDL_FlushEvents(SDL_KEYDOWN, SDL_TEXTINPUT);
+        SDL_FlushEvents(SDL_FINGERDOWN, SDL_FINGERMOTION);
+        SDL_FlushEvent(SDL_MULTIGESTURE);
+        SDL_Delay(16);
+        return;
+    }
+#endif
     run_one_game_iter();
 }
 
