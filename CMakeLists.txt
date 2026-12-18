@@ -179,17 +179,20 @@ set(SDL2_IOS_PATCHES
     sdl2-ios-gamepad-fix.patch
     sdl2-ios-uiscene.patch
 )
+# Run from the checkout root: git apply can silently skip every patch path
+# when invoked from a subdirectory of the enclosing Git worktree.
+set(SDL2_PATCH_ARGS apply --directory=lib/SDL2-source)
 foreach(PATCH ${SDL2_IOS_PATCHES})
     execute_process(
-        COMMAND git apply --check ${GAME_ROOT}/patches/${PATCH}
-        WORKING_DIRECTORY ${GAME_ROOT}/lib/SDL2-source
+        COMMAND git ${SDL2_PATCH_ARGS} --check ${GAME_ROOT}/patches/${PATCH}
+        WORKING_DIRECTORY ${GAME_ROOT}
         RESULT_VARIABLE PATCH_CHECK_RESULT
         ERROR_QUIET
     )
     if(PATCH_CHECK_RESULT EQUAL 0)
         execute_process(
-            COMMAND git apply ${GAME_ROOT}/patches/${PATCH}
-            WORKING_DIRECTORY ${GAME_ROOT}/lib/SDL2-source
+            COMMAND git ${SDL2_PATCH_ARGS} ${GAME_ROOT}/patches/${PATCH}
+            WORKING_DIRECTORY ${GAME_ROOT}
             RESULT_VARIABLE PATCH_APPLY_RESULT
         )
         if(NOT PATCH_APPLY_RESULT EQUAL 0)
@@ -198,8 +201,8 @@ foreach(PATCH ${SDL2_IOS_PATCHES})
         message(STATUS "Applied SDL2 patch ${PATCH}")
     else()
         execute_process(
-            COMMAND git apply --reverse --check ${GAME_ROOT}/patches/${PATCH}
-            WORKING_DIRECTORY ${GAME_ROOT}/lib/SDL2-source
+            COMMAND git ${SDL2_PATCH_ARGS} --reverse --check ${GAME_ROOT}/patches/${PATCH}
+            WORKING_DIRECTORY ${GAME_ROOT}
             RESULT_VARIABLE PATCH_REVERSE_RESULT
             ERROR_QUIET
         )
