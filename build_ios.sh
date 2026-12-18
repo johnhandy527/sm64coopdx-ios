@@ -33,8 +33,8 @@ check_prerequisites() {
         exit 1
     fi
 
-    if ! command -v make &> /dev/null; then
-        echo "Error: make not found."
+    if ! command -v gmake &> /dev/null; then
+        echo "Error: GNU make not found. Install with: brew install make"
         exit 1
     fi
 
@@ -43,13 +43,17 @@ check_prerequisites() {
         echo "Place your base ROM as baserom.us.z64 before building."
         exit 1
     fi
+    if [ ! -f "lib/SDL2-source/CMakeLists.txt" ]; then
+        echo "Error: SDL2 source missing at lib/SDL2-source. See docs/ios-build.md."
+        exit 1
+    fi
 }
 
 # ---- Desktop build (generates assets) ----
 desktop() {
     echo "==> Building desktop version..."
     # Build tools first (Makefile's two-pass restart can miss them)
-    make -C tools
+    gmake -C tools
     # Pre-create all build output directories (Makefile's mkdir can miss them on fresh builds)
     for dir in src actors levels bin data sound textures text lib include; do
         find "$dir" -type d 2>/dev/null | while read d; do mkdir -p "build/us_pc/$d"; done
@@ -71,7 +75,7 @@ desktop() {
         COOPNET_SRC="lib/coopnet/mac_intel"
     fi
     cp -f "$COOPNET_SRC/libcoopnet.dylib" "$COOPNET_SRC/libjuice.1.6.2.dylib" build/us_pc/
-    make -j$(sysctl -n hw.ncpu)
+    gmake -j"$(sysctl -n hw.ncpu)"
     # Post-fix GLEW in app bundle (Makefile hardcodes libGLEW.2.2.0 but brew may ship 2.3+)
     APP_MACOS_DIR="build/us_pc/sm64coopdx.app/Contents/MacOS"
     if [ -d "$APP_MACOS_DIR" ] && [ ! -f "$APP_MACOS_DIR/libGLEW.dylib" ]; then
@@ -128,11 +132,12 @@ ipa() {
     fi
 
     echo "==> Packaging IPA..."
-    TMPDIR=$(mktemp -d)
-    mkdir -p "$TMPDIR/Payload"
-    cp -R "$APP_PATH" "$TMPDIR/Payload/"
-    (cd "$TMPDIR" && zip -r -q "$OLDPWD/$IPA_NAME" Payload/)
-    rm -rf "$TMPDIR"
+    IPA_TMP_DIR=$(mktemp -d)
+    mkdir -p "$IPA_TMP_DIR/Payload"
+    cp -R "$APP_PATH" "$IPA_TMP_DIR/Payload/"
+    rm -f "$IPA_NAME"
+    (cd "$IPA_TMP_DIR" && zip -r -q "$OLDPWD/$IPA_NAME" Payload/)
+    rm -rf "$IPA_TMP_DIR"
     echo "==> Created $IPA_NAME ($(du -h "$IPA_NAME" | cut -f1))"
 }
 

@@ -1,0 +1,58 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - coderabbit/ios-build-time-trial-mode/c49a8aab
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    # Only a deliberate build commit can start the self-hosted runner on push.
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build-ios]') }}
+    runs-on: [self-hosted, macOS, ARM64, ios-build]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare SDL2 source
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$(mktemp)"
+          trap 'rm -f "$archive"' EXIT
+          curl --fail --location --silent --show-error \
+            https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz -o "$archive"
+          echo "5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165  $archive" | shasum -a 256 -c -
+          rm -rf lib/SDL2-source
+          mkdir -p lib/SDL2-source
+          tar -xzf "$archive" -C lib/SDL2-source --strip-components=1
+
+      - name: Build unsigned IPA
+        shell: bash
+        env:
+          IOS_BASEROM_PATH: ${{ vars.IOS_BASEROM_PATH }}
+        run: |
+          set -euo pipefail
+          test -n "$IOS_BASEROM_PATH" && test -f "$IOS_BASEROM_PATH" || {
+            echo 'Set the IOS_BASEROM_PATH repository variable to the US ROM on the runner.' >&2
+            exit 1
+          }
+          expected="$(awk '{print $1}' sm64.us.sha1)"
+          actual="$(shasum -a 1 "$IOS_BASEROM_PATH" | awk '{print $1}')"
+          test "$actual" = "$expected" || { echo 'Incorrect US ROM hash.' >&2; exit 1; }
+          cp "$IOS_BASEROM_PATH" baserom.us.z64
+          trap 'rm -f baserom.us.z64' EXIT
+          xcodebuild -version
+          ./build_ios.sh all
+          test -f sm64coopdx.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64coopdx-ios-unsigned
+          path: sm64coopdx.ipa
+          if-no-files-found: error

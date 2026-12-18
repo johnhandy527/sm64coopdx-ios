@@ -172,8 +172,7 @@ set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST OFF CACHE BOOL "" FORCE)
 set(SDL2_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
-# Apply our iOS patches to SDL2 before building. Each one is skipped when it no
-# longer applies cleanly, which is the case once it is already in the tree.
+# Apply our iOS patches to SDL2 before building. Reject incompatible sources.
 #   sdl2-ios-gamepad-fix : stop iPadOS turning gamepad buttons into key events
 #   sdl2-ios-uiscene     : UIScene life cycle, required by the iOS 27+ SDK
 set(SDL2_IOS_PATCHES
@@ -191,10 +190,23 @@ foreach(PATCH ${SDL2_IOS_PATCHES})
         execute_process(
             COMMAND git apply ${GAME_ROOT}/patches/${PATCH}
             WORKING_DIRECTORY ${GAME_ROOT}/lib/SDL2-source
+            RESULT_VARIABLE PATCH_APPLY_RESULT
         )
+        if(NOT PATCH_APPLY_RESULT EQUAL 0)
+            message(FATAL_ERROR "Failed to apply SDL2 patch ${PATCH}")
+        endif()
         message(STATUS "Applied SDL2 patch ${PATCH}")
     else()
-        message(STATUS "SDL2 patch ${PATCH} already applied or not needed")
+        execute_process(
+            COMMAND git apply --reverse --check ${GAME_ROOT}/patches/${PATCH}
+            WORKING_DIRECTORY ${GAME_ROOT}/lib/SDL2-source
+            RESULT_VARIABLE PATCH_REVERSE_RESULT
+            ERROR_QUIET
+        )
+        if(NOT PATCH_REVERSE_RESULT EQUAL 0)
+            message(FATAL_ERROR "SDL2 patch ${PATCH} does not apply; use the source version in docs/ios-build.md")
+        endif()
+        message(STATUS "SDL2 patch ${PATCH} already applied")
     endif()
 endforeach()
 
@@ -213,6 +225,12 @@ set(IOS_OBJC_FILES
 set(ASSET_CATALOG ${GAME_ROOT}/platform/ios/Assets.xcassets)
 
 add_executable(sm64coopdx MACOSX_BUNDLE ${ALL_SOURCES} ${IOS_OBJC_FILES} ${ASSET_CATALOG})
+
+# CMake maps Resources/mods to mods at the root of an iOS bundle.
+target_sources(sm64coopdx PRIVATE ${GAME_ROOT}/mods/time-trial.lua)
+set_source_files_properties(${GAME_ROOT}/mods/time-trial.lua PROPERTIES
+    MACOSX_PACKAGE_LOCATION "Resources/mods"
+)
 
 # Files that include miniaudio.h need ObjC on iOS (AVFoundation headers).
 # As of miniaudio v0.11.25 the library is split into miniaudio.h + miniaudio.c,

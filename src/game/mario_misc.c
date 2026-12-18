@@ -1,4 +1,5 @@
 #include <PR/ultratypes.h>
+#include <string.h>
 
 #include "sm64.h"
 #include "area.h"
@@ -400,6 +401,16 @@ struct Object *geo_get_mario_object(void) {
     return NULL;
 }
 
+// Only the Time Trial replay uses this appearance; Mario and mirror Mario
+// continue to use their own body state.
+static bool geo_is_time_trial_ghost(void) {
+    if (gCurGraphNodeProcessingObject == NULL || geo_get_mario_object() != NULL) {
+        return false;
+    }
+    const char *name = get_behavior_name_from_id(get_id_from_behavior(gCurGraphNodeProcessingObject->behavior));
+    return name != NULL && strcmp(name, "bhvTimeTrialGhost") == 0;
+}
+
 /**
  * Sets the correct blend mode and color for mirror Mario.
  */
@@ -412,7 +423,8 @@ Gfx* geo_mirror_mario_set_alpha(s32 callContext, struct GraphNode* node, UNUSED 
     UNUSED u8 unused2[4];
 
     if (callContext == GEO_CONTEXT_RENDER) {
-        alpha = (bodyState->modelState & 0x100) ? (bodyState->modelState & 0xFF) : 255;
+        alpha = geo_is_time_trial_ghost() ? 128 :
+            (bodyState->modelState & 0x100) ? (bodyState->modelState & 0xFF) : 255;
         gfx = make_gfx_mario_alpha(asGenerated, alpha);
     }
     return gfx;
@@ -610,7 +622,7 @@ Gfx* geo_switch_mario_cap_effect(s32 callContext, struct GraphNode* node, UNUSED
     struct MarioBodyState* bodyState = geo_get_body_state();
 
     if (callContext == GEO_CONTEXT_RENDER) {
-        switchCase->selectedCase = bodyState->modelState >> 8;
+        switchCase->selectedCase = geo_is_time_trial_ghost() ? 1 : bodyState->modelState >> 8;
     }
     return NULL;
 }
@@ -870,7 +882,7 @@ Gfx* geo_mario_set_player_colors(s32 callContext, struct GraphNode* node, UNUSED
         u32 layer = LAYER_OPAQUE;
         if (asGenerated->parameter == 0) {
             // put on transparent layer if vanish effect, opaque otherwise
-            layer = ((bodyState->modelState >> 8) & 1) ? LAYER_TRANSPARENT : LAYER_OPAQUE;
+            layer = (geo_is_time_trial_ghost() || ((bodyState->modelState >> 8) & 1)) ? LAYER_TRANSPARENT : LAYER_OPAQUE;
         } else if (asGenerated->parameter == 1) {
             layer = LAYER_OPAQUE;
         } else if (asGenerated->parameter == 2) {

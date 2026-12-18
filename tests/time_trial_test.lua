@@ -1,0 +1,275 @@
+local hooks, saved, hud = {}, {}, ''
+local commands = {}
+local files, behavior, ghost = {}, nil, nil
+local fs = {}
+local failWrite, failSave = false, false
+
+function fs:get_file(path) return files[path] end
+function fs:create_file(path)
+    local file = { data = '', size = 0, offset = 0 }
+    function file:rewind() self.offset = 0; return true end
+    function file:erase() self.data = ''; self.size = 0; return true end
+    function file:write_bytes(bytes)
+        if failWrite then return false end
+        self.data, self.size = bytes, #bytes
+        return true
+    end
+    function file:read_bytes() return self.data end
+    files[path] = file
+    return file
+end
+function fs:delete_file(path) files[path] = nil; return true end
+function fs:move_file(from, to) files[to], files[from] = files[from], nil; return true end
+function fs:save() return not failSave end
+function mod_fs_get() return fs end
+function mod_fs_create() return fs end
+
+OBJ_LIST_DEFAULT, OBJ_FLAG_UPDATE_GFX_POS_AND_ANGLE = 1, 2
+GRAPH_RENDER_INVISIBLE, E_MODEL_MARIO = 4, 1
+function hook_behavior(_, _, _, init, loop) behavior = { init = init, loop = loop }; return 1 end
+function obj_scale(obj, scale) obj.scale = scale end
+function obj_mark_for_deletion(obj) obj.deleted = true; ghost = nil end
+function obj_get_first_with_behavior_id() return ghost end
+function spawn_non_sync_object()
+    ghost = { header = { gfx = { node = { flags = 0 }, animInfo = {} } } }
+    behavior.init(ghost)
+    return ghost
+end
+function get_mario_vanilla_animation(id) if id >= 0 and id < 200 then return { id = id, loopEnd = 100 } end end
+function get_area_update_counter() return 42 end
+HOOK_ON_LEVEL_INIT, HOOK_MARIO_UPDATE, HOOK_ON_INTERACT, HOOK_ON_DEATH, HOOK_ON_HUD_RENDER = 1, 2, 3, 4, 5
+COURSE_NONE, LEVEL_ENDING, INTERACT_STAR_OR_KEY, id_bhvBowserKey = 0, 99, 12, 2
+RESOLUTION_N64, FONT_NORMAL = 1, 1
+gNetworkPlayers = { [0] = { globalIndex = 7, currCourseNum = 0, currLevelNum = 1, currAreaIndex = 1, currActNum = 1 } }
+gLevelValues = { useGlobalStarIds = 0 }
+function hook_event(id, callback) hooks[id] = callback end
+function hook_chat_command(name, help, callback) commands[name] = callback end
+function djui_chat_message_create() end
+function mod_storage_load(key) return saved[key] end
+function mod_storage_save(key, value) saved[key] = value end
+function get_id_from_behavior(behavior) return behavior end
+function djui_hud_set_resolution() end
+function djui_hud_set_font() end
+function djui_hud_set_color() end
+function djui_hud_print_text(text, x, y) if y == 28 then hud = text end end
+
+dofile('mods/time-trial.lua')
+local localMario = { playerIndex = 0, marioObj = { header = { gfx = {
+    pos = { x = 10, y = 20, z = 30 }, angle = { x = 0, y = 300, z = 0 },
+    animInfo = { animID = 72, animFrame = 4, animYTrans = 5 }
+} } } }
+local remoteMario = { playerIndex = 1 }
+local star = { behavior = 1, oBehParams = 2 << 24 }
+local function enter(course, level)
+    gNetworkPlayers[0].currCourseNum, gNetworkPlayers[0].currLevelNum = course, level
+    ghost = nil -- level loading clears the old object
+    hooks[HOOK_ON_LEVEL_INIT]()
+end
+local function tick(count)
+    for _ = 1, count do hooks[HOOK_MARIO_UPDATE](localMario) end
+end
+local function collect(mario, object, interacted)
+    hooks[HOOK_ON_INTERACT](mario, object, INTERACT_STAR_OR_KEY, interacted)
+end
+local function display()
+    hud = ''
+    hooks[HOOK_ON_HUD_RENDER]()
+    return hud
+end
+
+enter(1, 1)
+tick(30)
+collect(remoteMario, star, true)
+collect(localMario, star, false)
+collect(localMario, { behavior = id_bhvBowserKey, oBehParams = 0 }, true)
+assert(display() == 'TIME 0:01.00')
+-- A change within a course must not restart the timer.
+enter(1, 2)
+tick(30)
+collect(localMario, star, true)
+assert(saved.course_1_star_2 == '60')
+assert(files['ghost-1-2.bin'] and files['ghost-1-2.bin'].data:sub(1, 4) == 'TTG1')
+assert(display() == 'TIME 0:02.00  BEST 0:02.00')
+collect(localMario, star, true)
+assert(saved.course_1_star_2 == '60')
+enter(0, 1)
+enter(1, 1)
+tick(1)
+assert(ghost and ghost.oIntangibleTimer == -1 and ghost.scale == 1.0 and ghost.globalPlayerIndex == 7)
+assert((ghost.header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) ~= 0)
+behavior.loop(ghost)
+assert((ghost.header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) == 0)
+assert(ghost.oPosX == 10 and ghost.oPosY == 20 and ghost.oFaceAngleYaw == 300)
+assert(ghost.header.gfx.animInfo.animID == 72 and ghost.header.gfx.animInfo.animFrame == 4)
+gNetworkPlayers[0].currAreaIndex = 2
+behavior.loop(ghost)
+assert((ghost.header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) ~= 0)
+gNetworkPlayers[0].currAreaIndex = 1
+tick(89)
+collect(localMario, star, true)
+assert(display() == 'TIME 0:03.00  BEST 0:02.00')
+enter(0, 1)
+enter(1, 1)
+tick(15)
+collect(localMario, star, true)
+assert(saved.course_1_star_2 == '15')
+enter(0, 1)
+enter(2, 1)
+tick(30)
+collect(localMario, star, true)
+assert(saved.course_2_star_2 == '30')
+enter(0, 1)
+enter(1, 1)
+tick(10)
+hooks[HOOK_ON_DEATH]()
+collect(localMario, star, true)
+assert(display() == '' and saved.course_1_star_2 == '15')
+-- A failed ghost write keeps the previous replay intact even if the time improves.
+local oldGhost = files['ghost-1-2.bin'].data
+enter(0, 1)
+enter(1, 1)
+tick(5)
+failWrite = true
+collect(localMario, star, true)
+failWrite = false
+assert(saved.course_1_star_2 == '5' and files['ghost-1-2.bin'].data == oldGhost)
+-- Truncated files are ignored instead of being unpacked.
+files['ghost-1-2.bin'].data = 'TTG1bad'
+files['ghost-1-2.bin'].size = 7
+enter(0, 1)
+enter(1, 1)
+tick(1)
+assert(ghost == nil)
+-- Times from before ghosts existed do not prevent a replay from being created.
+saved.course_3_star_2 = '2'
+enter(0, 1)
+enter(3, 1)
+tick(4)
+collect(localMario, star, true)
+assert(saved.course_3_star_2 == '2' and files['ghost-3-2.bin'])
+local firstReplay = files['ghost-3-2.bin'].data
+enter(0, 1)
+enter(3, 1)
+tick(6)
+collect(localMario, star, true)
+assert(files['ghost-3-2.bin'].data == firstReplay)
+enter(0, 1)
+enter(3, 1)
+tick(3)
+collect(localMario, star, true)
+assert(files['ghost-3-2.bin'].data ~= firstReplay and saved.course_3_star_2 == '2')
+-- Invalid animation frames are hidden, never handed to the renderer.
+local file = files['ghost-3-2.bin']
+local format = '<fffhhhiiiHH'
+file.data = file.data:sub(1, 8) .. string.pack(format, 0, 0, 0, 0, 0, 0, 72, -1, 0, 1, 1) .. file.data:sub(9 + string.packsize(format))
+file.size = #file.data
+enter(0, 1)
+enter(3, 1)
+tick(1)
+behavior.loop(ghost)
+assert((ghost.header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) ~= 0)
+-- A selected act uses its matching star even if another star was recorded last.
+enter(0, 1)
+enter(4, 1)
+localMario.marioObj.header.gfx.pos.x = 100
+tick(2)
+collect(localMario, { behavior = 1, oBehParams = 0 }, true)
+enter(0, 1)
+enter(4, 1)
+localMario.marioObj.header.gfx.pos.x = 200
+tick(2)
+collect(localMario, { behavior = 1, oBehParams = 1 << 24 }, true)
+gNetworkPlayers[0].currActNum = 1
+enter(0, 1)
+enter(4, 1)
+tick(1)
+behavior.loop(ghost)
+assert(ghost.oPosX == 100)
+hooks[HOOK_ON_DEATH]()
+local oldObject = ghost
+behavior.loop(oldObject)
+assert(oldObject.deleted and ghost == nil)
+-- Format from the supplied MIPS code: table entries contain level, act,
+-- frame count and an absolute RAM pointer; frames are big endian.
+local legacyFrame = '>fi2I2fI1I1I2'
+local header = string.pack('>I1I1I2I4', 9, 2, 2, 0x80400400)
+    .. string.pack('>I1I1I2I4', 9, 3, 1, 0x80400420)
+local first = string.pack(legacyFrame, 12.5, -128, 0xFE00, -33.25, 0, 72, 4)
+local second = string.pack(legacyFrame, 44, 999, 0x2000, 55, 0, 73, 8)
+local third = string.pack(legacyFrame, 777, 1, 1, 1, 0, 72, 1)
+local image = header .. string.rep('\0', 0x400 - #header) .. first .. second .. third
+local legacy = fs:create_file('legacy-ghosts.bin')
+legacy.data, legacy.size = image, #image
+assert(commands.ghost('imported'))
+gNetworkPlayers[0].currActNum = 2
+enter(0, 1)
+enter(5, 9)
+tick(1)
+assert(ghost)
+behavior.loop(ghost)
+assert(ghost.oPosX == 12.5 and ghost.oPosY == -128 and ghost.oPosZ == -33.25)
+assert(ghost.oFaceAngleYaw == -512 and ghost.header.gfx.animInfo.animFrame == 4)
+tick(1)
+behavior.loop(ghost)
+assert(ghost.oPosX == 44 and ghost.oPosY == 999 and ghost.oPosZ == 55)
+-- The old format records no area; hide it outside the entry area.
+gNetworkPlayers[0].currAreaIndex = 2
+behavior.loop(ghost)
+assert((ghost.header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) ~= 0)
+gNetworkPlayers[0].currAreaIndex = 1
+-- Find the next act's table entry rather than playing a different route.
+gNetworkPlayers[0].currActNum = 3
+enter(0, 1)
+enter(5, 9)
+tick(1)
+behavior.loop(ghost)
+assert(ghost.oPosX == 777)
+-- A frame with the end marker is never shown.
+legacy.data = image:sub(1, 0x400 + 12) .. '\1' .. image:sub(0x400 + 14)
+enter(0, 1)
+gNetworkPlayers[0].currActNum = 2
+enter(5, 9)
+tick(1)
+behavior.loop(ghost)
+assert((ghost.header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) ~= 0)
+-- Bad pointers and truncated records are ignored.
+local broken = string.pack('>I1I1I2I4', 9, 2, 2, 0x807FFFF0)
+    .. image:sub(9)
+legacy.data, legacy.size = broken, #broken
+enter(0, 1)
+enter(5, 9)
+tick(1)
+assert(ghost == nil)
+assert(not commands.ghost('invalid') and saved.ghost_source == 'imported')
+-- Auto selects an imported ghost if no local ghost exists for this act.
+legacy.data, legacy.size = image, #image
+assert(commands.ghost('auto'))
+enter(0, 1)
+enter(5, 9)
+tick(1)
+behavior.loop(ghost)
+assert(ghost.oPosX == 12.5)
+-- A matching local recording takes priority in auto mode.
+local localReplay = fs:create_file('ghost-5-1.bin')
+localReplay.data = 'TTG1' .. string.pack('<I4', 1)
+    .. string.pack('<fffhhhiiiHH', 321, 10, 20, 0, 0, 0, 72, 4, 0, 9, 1)
+localReplay.size = #localReplay.data
+enter(0, 1)
+enter(5, 9)
+tick(1)
+behavior.loop(ghost)
+assert(ghost.oPosX == 321)
+assert(commands.ghost('imported'))
+enter(0, 1)
+enter(5, 9)
+tick(1)
+behavior.loop(ghost)
+assert(ghost.oPosX == 12.5)
+assert(commands.ghost('local'))
+enter(0, 1)
+gNetworkPlayers[0].currActNum = 1
+enter(4, 1)
+tick(1)
+behavior.loop(ghost)
+assert(ghost.oPosX == 100)
+print('Time Trial and ghost tests passed')
