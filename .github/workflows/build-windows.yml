@@ -34,6 +34,9 @@ jobs:
             mingw-w64-x86_64-SDL2
             mingw-w64-x86_64-zlib
 
+      - name: Check Windows graphics compilation
+        run: make -j2 build/us_pc/src/pc/gfx/gfx_sdl.o
+
       - name: Build game
         run: make -j2
 
