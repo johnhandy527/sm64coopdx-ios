@@ -65,6 +65,7 @@ function get_mario_vanilla_animation(id) if id >= 0 and id < 200 then return { i
 function get_area_update_counter() return 42 end
 HOOK_ON_LEVEL_INIT, HOOK_MARIO_UPDATE, HOOK_ON_INTERACT, HOOK_ON_DEATH, HOOK_ON_HUD_RENDER = 1, 2, 3, 4, 5
 COURSE_NONE, LEVEL_ENDING, INTERACT_STAR_OR_KEY, id_bhvBowserKey = 0, 99, 12, 2
+COURSE_BOB, LEVEL_BOB = 1, 9
 RESOLUTION_N64, FONT_NORMAL = 1, 1
 ACT_STAR_DANCE_EXIT, ACT_STAR_DANCE_NO_EXIT, ACT_STAR_DANCE_WATER, ACT_FALL_AFTER_STAR_GRAB = 101, 102, 103, 104
 gNetworkPlayers = { [0] = { globalIndex = 7, currCourseNum = 0, currLevelNum = 1, currAreaIndex = 1, currActNum = 1 } }
@@ -78,7 +79,10 @@ function get_id_from_behavior(behavior) return behavior end
 function djui_hud_set_resolution() end
 function djui_hud_set_font() end
 function djui_hud_set_color() end
-function djui_hud_print_text(text, x, y) if y == 28 then hud = text end end
+local developerHud
+function djui_hud_print_text(text, x, y)
+    if y == 28 then hud = text elseif y == 52 then developerHud = text end
+end
 
 dofile('mods/time-trial.lua')
 local localMario = { playerIndex = 0, marioObj = { header = { gfx = {
@@ -338,4 +342,48 @@ enter(4, 1)
 tick(1)
 behavior.loop(ghost)
 assert(ghost.oPosX == 100)
+-- Developer sample appears only for matching course/level/act, alongside
+-- personal recordings; its target never replaces saved personal bests.
+hooks[HOOK_ON_DEATH]()
+gNetworkPlayers[0].currActNum = 1
+enter(0, 1)
+enter(COURSE_BOB, LEVEL_BOB)
+developerHud = nil
+tick(1)
+hooks[HOOK_ON_HUD_RENDER]()
+assert(developerHud == 'SAMPLE DEV 1:10.00')
+local sample
+for _, obj in ipairs(objects) do
+    if (obj.oBehParams & 0x10000) ~= 0 then sample = obj end
+end
+assert(sample)
+behavior.loop(sample)
+assert((sample.header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) == 0)
+assert(sample.oPosX == -6558 and sample.oPosZ == 6464)
+tick(329)
+behavior.loop(sample)
+assert(sample.oPosX == -4200 and sample.oPosZ == 4500)
+gNetworkPlayers[0].currAreaIndex = 2
+behavior.loop(sample)
+assert((sample.header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) ~= 0)
+gNetworkPlayers[0].currAreaIndex = 1
+collect(localMario, { behavior = 1, oBehParams = 0 }, true)
+assert(saved.course_1_star_0 == '330')
+developerHud = nil
+hooks[HOOK_ON_HUD_RENDER]()
+assert(developerHud == 'SAMPLE DEV 1:10.00')
+gNetworkPlayers[0].currActNum = 6
+enter(0, 1)
+enter(COURSE_BOB, LEVEL_BOB)
+developerHud = nil
+tick(1)
+hooks[HOOK_ON_HUD_RENDER]()
+assert(developerHud == 'SAMPLE DEV 0:45.00')
+gNetworkPlayers[0].currActNum = 2
+enter(0, 1)
+enter(COURSE_BOB, LEVEL_BOB)
+developerHud = nil
+tick(1)
+hooks[HOOK_ON_HUD_RENDER]()
+assert(developerHud == nil)
 print('Time Trial and ghost tests passed')

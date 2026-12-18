@@ -411,6 +411,11 @@ static bool geo_is_time_trial_ghost(void) {
     return name != NULL && strcmp(name, "bhvTimeTrialGhost") == 0;
 }
 
+// The Lua Time Trial mod marks sample developer replays with this bit.
+static bool geo_is_developer_time_trial_ghost(void) {
+    return geo_is_time_trial_ghost() && (gCurGraphNodeProcessingObject->oBehParams & 0x10000) != 0;
+}
+
 /**
  * Sets the correct blend mode and color for mirror Mario.
  */
@@ -867,7 +872,13 @@ Gfx* geo_mario_set_player_colors(s32 callContext, struct GraphNode* node, UNUSED
     Gfx* gfx = NULL;
     u8 index = geo_get_processing_object_index();
 
-    struct PlayerColor color = geo_mario_get_player_color(&gNetworkPlayers[index].overridePalette);
+    static const struct PlayerPalette developerPalette = { {
+        { 255, 32, 32 }, { 255, 32, 32 }, { 255, 32, 32 }, { 255, 32, 32 },
+        { 255, 32, 32 }, { 255, 32, 32 }, { 255, 32, 32 }, { 255, 32, 32 }
+    } };
+    bool developer = geo_is_developer_time_trial_ghost();
+    struct PlayerColor previousColor = gNetworkPlayerColors[index];
+    struct PlayerColor color = geo_mario_get_player_color(developer ? &developerPalette : &gNetworkPlayers[index].overridePalette);
     gNetworkPlayerColors[index] = color;
 
     struct MarioBodyState* bodyState = &gBodyStates[index];
@@ -892,6 +903,7 @@ Gfx* geo_mario_set_player_colors(s32 callContext, struct GraphNode* node, UNUSED
         }
         asGenerated->fnNode.node.flags = (asGenerated->fnNode.node.flags & 0xFF) | (layer << 8);
     }
+    if (developer) { gNetworkPlayerColors[index] = previousColor; }
     return gfx;
 }
 

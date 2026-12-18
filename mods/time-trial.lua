@@ -18,6 +18,43 @@ local LEGACY_BASE = 0x80400000
 local LEGACY_TABLE_END = 0x3F8
 local LEGACY_FRAME = '>fi2I2fI1I1I2'
 local LEGACY_FRAME_SIZE = 16
+-- Demonstration paths, not recordings of completed runs. Coordinates and
+-- times are illustrative and can be replaced with actual developer replays.
+-- Each waypoint is {frame, x, y, z}; stars use zero-based IDs.
+local DEVELOPER_GHOST_FLAG = 0x10000 -- also used by mario_misc.c
+local DEVELOPER_SAMPLES = {
+    [0] = { count = 2100, points = {
+        {1, -6558, 0, 6464}, {330, -4200, 0, 4500},
+        {660, -2800, 0, 1800}, {990, -3000, 886, -3300},
+        {1320, 524, 2825, -5400}, {1650, 1680, 3835, -5523},
+        {2100, 1636, 4242, -5567},
+    } },
+    [5] = { count = 1350, points = {
+        {1, -6558, 0, 6464}, {300, -4200, 0, 4500},
+        {600, -1500, 0, 2000}, {900, 0, 500, 1000},
+        {1350, 1550, 1200, 300},
+    } },
+}
+
+local function developer_sample(course, level, area, star)
+    if course ~= COURSE_BOB or level ~= LEVEL_BOB or area ~= 1 then return nil end
+    local sample = DEVELOPER_SAMPLES[star]
+    if not sample then return nil end
+    return { developer = true, sample = sample, count = sample.count, star = star, level = level, area = area }
+end
+
+local function sample_position(sample, frame)
+    local points = sample.points
+    for i = 2, #points do
+        local a, b = points[i - 1], points[i]
+        if frame <= b[1] then
+            local t = (frame - a[1]) / (b[1] - a[1])
+            local yaw = math.floor(math.atan(b[2] - a[2], b[4] - a[4]) * 32768 / math.pi)
+            return a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t,
+                a[4] + (b[4] - a[4]) * t, yaw
+        end
+    end
+end
 
 local function ghost_path(course, star)
     return string.format('ghost-%d-%d.bin', course, star)
@@ -109,7 +146,7 @@ local function ghost_init(obj)
 end
 
 local function ghost_loop(obj)
-    local replay = attempt and attempt.ghosts[obj.oBehParams]
+    local replay = attempt and attempt.ghosts[obj.oBehParams & 0xFFFF]
     if not replay or replay.removed then
         obj_mark_for_deletion(obj)
         return
@@ -121,7 +158,16 @@ local function ghost_loop(obj)
         return
     end
     local x, y, z, pitch, yaw, roll, anim, animFrame, animYTrans, level, area
-    if replay.legacy then
+    if replay.developer then
+        x, y, z, yaw = sample_position(replay.sample, frame)
+        local walking = get_mario_vanilla_animation(72)
+        if not x or not walking or walking.loopEnd <= 0 then
+            obj.header.gfx.node.flags = obj.header.gfx.node.flags | GRAPH_RENDER_INVISIBLE
+            return
+        end
+        pitch, roll, anim, animFrame, animYTrans, level, area = 0, 0, 72,
+            (frame - 1) % walking.loopEnd, 0, replay.level, replay.area
+    elseif replay.legacy then
         local marker
         x, y, yaw, z, marker, anim, animFrame = string.unpack(
             LEGACY_FRAME, replay.data, replay.start + (frame - 1) * LEGACY_FRAME_SIZE)
@@ -378,8 +424,10 @@ local function on_level_init()
             local imported = load_legacy_ghost(np.currLevelNum, np.currAreaIndex, np.currActNum)
             if imported then table.insert(ghosts, 1, imported) end
         end
+        local developer = developer_sample(course, np.currLevelNum, np.currAreaIndex, selected)
+        if developer then ghosts[#ghosts + 1] = developer end
         attempt = { course = course, frames = 0, recording = {}, ghosts = ghosts,
-            peers = {} }
+            peers = {}, developer = developer }
         result = nil
     end
 end
@@ -402,7 +450,7 @@ local function mario_update(m)
         local obj = obj_get_first_with_behavior_id(ghost_behavior)
         while obj do
             local nextObj = obj_get_next_with_same_behavior_id(obj)
-            local slot = obj.oBehParams
+            local slot = obj.oBehParams & 0xFFFF
             if not attempt.ghosts[slot] or attempt.ghosts[slot].removed
                 or attempt.frames > attempt.ghosts[slot].count or present[slot] then
                 obj_mark_for_deletion(obj)
@@ -414,7 +462,7 @@ local function mario_update(m)
         for slot, replay in ipairs(attempt.ghosts) do
             if not replay.removed and attempt.frames <= replay.count and not present[slot] then
                 spawn_non_sync_object(ghost_behavior, E_MODEL_MARIO, 0, 0, 0, function(ghostObj)
-                    ghostObj.oBehParams = slot
+                    ghostObj.oBehParams = slot | (replay.developer and DEVELOPER_GHOST_FLAG or 0)
                     ghostObj.globalPlayerIndex = replay.owner or gNetworkPlayers[0].globalIndex
                 end)
             end
@@ -441,7 +489,9 @@ local function on_interact(m, obj, interaction, interacted)
         and save_ghost(attempt.course, star, attempt.recording) then
         mod_storage_save(string.format('course_%d_ghost_star', attempt.course), tostring(star))
     end
-    result = { frames = frames, best = best }
+    local developer = developer_sample(attempt.course, gNetworkPlayers[0].currLevelNum,
+        gNetworkPlayers[0].currAreaIndex, star)
+    result = { frames = frames, best = best, developer = developer }
     pendingRaceFanfare = true
     finish_attempt()
 end
@@ -460,6 +510,10 @@ local function on_hud_render()
     local text = attempt and ('TIME ' .. time_string(attempt.frames))
         or ('TIME ' .. time_string(result.frames) .. '  BEST ' .. time_string(result.best))
     djui_hud_print_text(text, 8, 28, 0.5)
+    local developer = attempt and attempt.developer or result and result.developer
+    if developer then
+        djui_hud_print_text('SAMPLE DEV ' .. time_string(developer.count), 8, 52, 0.5)
+    end
     if attempt and #attempt.ghosts > 0 then
         local count, ghost = 0, nil
         for _, replay in ipairs(attempt.ghosts) do

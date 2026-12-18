@@ -102,6 +102,17 @@ int main(void) {
     assert(gNetworkPlayers[0].overridePalette.parts[0][0] == 20);
     ghost.globalPlayerIndex = 0;
 
+    /* Developer samples are red and do not alter the owner's saved palette. */
+    ghost.oBehParams = 0x10001;
+    gCurGraphNodeProcessingObject = &ghost;
+    struct PlayerColor previous = gNetworkPlayerColors[0];
+    check_alpha(128, LAYER_TRANSPARENT);
+    check_palette_color(LAYER_TRANSPARENT, 255, 32, 32);
+    assert(memcmp(&previous, &gNetworkPlayerColors[0], sizeof(previous)) == 0);
+    assert(gNetworkPlayers[0].overridePalette.parts[0][0] == 20);
+    ghost.oBehParams = 1;
+    check_palette(LAYER_TRANSPARENT);
+
     /* Rendering the ghost must not change another object's or Mario's state. */
     gBodyStates[0].modelState = 0;
     gCurGraphNodeProcessingObject = &other;
