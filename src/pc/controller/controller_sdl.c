@@ -75,7 +75,41 @@ static inline void controller_add_binds(const u32 mask, const u32 *btns) {
     }
 }
 
+#ifdef TARGET_IOS
+static void controller_sdl_resolve_chat_conflicts(void) {
+    const u32 right_stick = VK_BASE_SDL_GAMEPAD + SDL_CONTROLLER_BUTTON_RIGHTSTICK;
+    bool conflict = false, right_stick_is_jump = false, right_stick_is_chat = false;
+
+    for (u32 i = 0; i < MAX_BINDS; ++i) {
+        if (configKeyA[i] == right_stick) { right_stick_is_jump = true; }
+        if (configKeyChat[i] >= VK_BASE_SDL_GAMEPAD && configKeyChat[i] < VK_BASE_SDL_MOUSE) {
+            for (u32 j = 0; j < MAX_BINDS; ++j) {
+                if (configKeyChat[i] == configKeyA[j]) {
+                    configKeyChat[i] = VK_INVALID;
+                    conflict = true;
+                    break;
+                }
+            }
+        }
+    }
+    for (u32 i = 0; i < MAX_BINDS; ++i) {
+        if (configKeyChat[i] == right_stick) { right_stick_is_chat = true; }
+    }
+    if (conflict && !right_stick_is_jump && !right_stick_is_chat) {
+        for (u32 i = 0; i < MAX_BINDS; ++i) {
+            if (configKeyChat[i] == VK_INVALID) {
+                configKeyChat[i] = right_stick;
+                break;
+            }
+        }
+    }
+}
+#endif
+
 static void controller_sdl_bind(void) {
+#ifdef TARGET_IOS
+    controller_sdl_resolve_chat_conflicts();
+#endif
     bzero(joy_binds, sizeof(joy_binds));
     bzero(mouse_binds, sizeof(mouse_binds));
     num_joy_binds = 0;
@@ -190,6 +224,13 @@ static inline void update_button(const int i, const bool new) {
     }
 }
 
+static void controller_sdl_release_buttons(void) {
+    for (int i = 0; i < MAX_JOYBUTTONS; ++i) {
+        update_button(i, false);
+    }
+    last_joybutton = VK_INVALID;
+}
+
 static inline void update_analog_stick(s8 *stick_x, s8 *stick_y,
                                         int16_t input_x, int16_t input_y) {
     float magnitude_sq = (float)(input_x * input_x) + (float)(input_y * input_y);
@@ -248,18 +289,30 @@ static void controller_sdl_read(OSContPad *pad) {
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, sBackgroundGamepad ? "1" : "0");
     }
 
-    if (configDisableGamepads) { return; }
+    if (configDisableGamepads) {
+        controller_sdl_release_buttons();
+        return;
+    }
 
     SDL_GameControllerUpdate();
 
     if (sdl_cntrl != NULL && !SDL_GameControllerGetAttached(sdl_cntrl)) {
-        SDL_HapticClose(sdl_haptic);
+        if (sdl_haptic) { SDL_HapticClose(sdl_haptic); }
         SDL_GameControllerClose(sdl_cntrl);
         sdl_cntrl = NULL;
         sdl_haptic = NULL;
+        controller_sdl_release_buttons();
+    }
+
+    if (sdl_joystick != NULL && !SDL_JoystickGetAttached(sdl_joystick)) {
+        if (sdl_haptic) { SDL_HapticClose(sdl_haptic); sdl_haptic = NULL; }
+        SDL_JoystickClose(sdl_joystick);
+        sdl_joystick = NULL;
+        controller_sdl_release_buttons();
     }
 
     if ((!sdl_cntrl && !sdl_joystick) || last_gamepad != configGamepadNumber) {
+        if (sdl_cntrl || sdl_joystick) { controller_sdl_release_buttons(); }
         if (sdl_haptic) { SDL_HapticClose(sdl_haptic); sdl_haptic = NULL; }
         if (sdl_cntrl) { SDL_GameControllerClose(sdl_cntrl); sdl_cntrl = NULL; }
         if (sdl_joystick) { SDL_JoystickClose(sdl_joystick); sdl_joystick = NULL; }
@@ -306,7 +359,8 @@ static void controller_sdl_read(OSContPad *pad) {
         }
         if (axis_count >= 4) {
             rightx = SDL_JoystickGetAxis(sdl_joystick, 2);
-            righty = SDL_JoystickGetAxis(sdl_joystick, 5); // Specific to N64 controller
+            // Six-axis N64 adapters use axis 5; standard four-axis pads use axis 3.
+            righty = SDL_JoystickGetAxis(sdl_joystick, axis_count >= 6 ? 5 : 3);
         }
         if (axis_count >= 6) {
             ltrig = SDL_JoystickGetAxis(sdl_joystick, 3);

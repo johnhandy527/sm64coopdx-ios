@@ -137,7 +137,11 @@ static const unsigned int defaultConfigKeyStickUp[MAX_BINDS]    = { 0x0011,     
 static const unsigned int defaultConfigKeyStickDown[MAX_BINDS]  = { 0x001F,     VK_INVALID, VK_INVALID };
 static const unsigned int defaultConfigKeyStickLeft[MAX_BINDS]  = { 0x001E,     VK_INVALID, VK_INVALID };
 static const unsigned int defaultConfigKeyStickRight[MAX_BINDS] = { 0x0020,     VK_INVALID, VK_INVALID };
+#ifdef TARGET_IOS
+static const unsigned int defaultConfigKeyChat[MAX_BINDS]       = { 0x001C,     0x1008,     VK_INVALID };
+#else
 static const unsigned int defaultConfigKeyChat[MAX_BINDS]       = { 0x001C,     VK_INVALID, VK_INVALID };
+#endif
 static const unsigned int defaultConfigKeyPlayerList[MAX_BINDS] = { 0x000F,     0x1004,     VK_INVALID };
 static const unsigned int defaultConfigKeyDUp[MAX_BINDS]        = { 0x0147,     0x100b,     VK_INVALID };
 static const unsigned int defaultConfigKeyDDown[MAX_BINDS]      = { 0x014f,     0x100c,     VK_INVALID };
@@ -175,7 +179,12 @@ unsigned int configKeyStickUp[MAX_BINDS]          = { 0x0011,     VK_INVALID, VK
 unsigned int configKeyStickDown[MAX_BINDS]        = { 0x001F,     VK_INVALID, VK_INVALID };
 unsigned int configKeyStickLeft[MAX_BINDS]        = { 0x001E,     VK_INVALID, VK_INVALID };
 unsigned int configKeyStickRight[MAX_BINDS]       = { 0x0020,     VK_INVALID, VK_INVALID };
+#ifdef TARGET_IOS
+unsigned int configKeyChat[MAX_BINDS]             = { 0x001C,     0x1008,     VK_INVALID };
+static unsigned int configIOSControllerBindingsVersion = 0;
+#else
 unsigned int configKeyChat[MAX_BINDS]             = { 0x001C,     VK_INVALID, VK_INVALID };
+#endif
 unsigned int configKeyPlayerList[MAX_BINDS]       = { 0x000F,     0x1004,     VK_INVALID };
 unsigned int configKeyDUp[MAX_BINDS]              = { 0x0147,     0x100b,     VK_INVALID };
 unsigned int configKeyDDown[MAX_BINDS]            = { 0x014f,     0x100c,     VK_INVALID };
@@ -335,6 +344,9 @@ static const struct ConfigOption options[] = {
     {.name = "key_stickleft",                  .type = CONFIG_TYPE_BIND, .uintValue = configKeyStickLeft},
     {.name = "key_stickright",                 .type = CONFIG_TYPE_BIND, .uintValue = configKeyStickRight},
     {.name = "key_chat",                       .type = CONFIG_TYPE_BIND, .uintValue = configKeyChat},
+#ifdef TARGET_IOS
+    {.name = "ios_controller_bindings_version", .type = CONFIG_TYPE_UINT, .uintValue = &configIOSControllerBindingsVersion},
+#endif
     {.name = "key_playerlist",                 .type = CONFIG_TYPE_BIND, .uintValue = configKeyPlayerList},
     {.name = "key_dup",                        .type = CONFIG_TYPE_BIND, .uintValue = configKeyDUp},
     {.name = "key_ddown",                      .type = CONFIG_TYPE_BIND, .uintValue = configKeyDDown},
@@ -974,6 +986,18 @@ void configfile_reset_keybinds(bool extra) {
     }
 }
 
+#ifdef TARGET_IOS
+static void configfile_migrate_ios_controller_bindings(void) {
+    if (configIOSControllerBindingsVersion < 1) {
+        // Upgrade the previous unmodified default without replacing custom chat binds.
+        if (configKeyChat[0] == 0x001C && configKeyChat[1] == VK_INVALID && configKeyChat[2] == VK_INVALID) {
+            configKeyChat[1] = 0x1008; // right-stick click
+        }
+        configIOSControllerBindingsVersion = 1;
+    }
+}
+#endif
+
 void configfile_load(void) {
     bool configReadError = false;
 #ifdef DEVELOPMENT
@@ -985,6 +1009,10 @@ void configfile_load(void) {
     } else {
         configfile_save(configfile_backup_name());
     }
+#endif
+
+#ifdef TARGET_IOS
+    configfile_migrate_ios_controller_bindings();
 #endif
 
 #ifdef TOUCH_CONTROLS

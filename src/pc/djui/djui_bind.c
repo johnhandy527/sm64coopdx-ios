@@ -33,10 +33,10 @@ static void djui_bind_button_on_bind(struct DjuiBase* caller) {
 
     // set key
     bind->configKey[button->base.tag] = key;
-    djui_text_set_text(button->text, translate_bind_to_name(key));
     djui_interactable_set_binding(NULL);
     play_sound(SOUND_MENU_CHANGE_SELECT, gGlobalSoundSource);
     controller_reconfigure();
+    djui_bind_refresh(bind);
 }
 
 static void djui_bind_destroy(struct DjuiBase* base) {
