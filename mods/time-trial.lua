@@ -1,5 +1,5 @@
 -- name: Time Trial
--- description: Race your fastest locally recorded ghost for each course and star.
+-- description: Race local and session players' best ghosts for each course.
 -- incompatible: gamemode
 
 local attempt = nil
@@ -33,6 +33,34 @@ local function load_ghost(course, star)
     local count = string.unpack('<I4', data, 5)
     if count == 0 or count > GHOST_MAX_FRAMES or #data ~= 8 + count * GHOST_FRAME_SIZE then return nil end
     return { data = data, count = count, star = star }
+end
+
+-- Find every saved star, including global star IDs used by custom courses.
+local function course_stars(course)
+    local fs = mod_fs_get()
+    if not fs then return {} end
+    local stars = {}
+    for index = 0, fs.numFiles - 1 do
+        local name = fs:get_filename(index)
+        local fileCourse, star
+        if name then fileCourse, star = name:match('^ghost%-(%d+)%-(%d+)%.bin$') end
+        fileCourse, star = tonumber(fileCourse), tonumber(star)
+        if fileCourse == course and star and star >= 0 and star <= 255 and name == ghost_path(course, star) then
+            stars[#stars + 1] = star
+        end
+    end
+    table.sort(stars)
+    return stars
+end
+
+local function load_course_ghosts(course)
+    local stars = course_stars(course)
+    local ghosts = {}
+    for _, star in ipairs(stars) do
+        local ghost = load_ghost(course, star)
+        if ghost then ghosts[#ghosts + 1] = ghost end
+    end
+    return ghosts
 end
 
 -- The supplied MIPS code indexes 8-byte records at 0x80400000 and uses
@@ -80,11 +108,13 @@ local function ghost_init(obj)
 end
 
 local function ghost_loop(obj)
-    if not attempt or not attempt.ghost then
+    local replay = attempt and attempt.ghosts[obj.oBehParams]
+    if not replay or replay.removed then
         obj_mark_for_deletion(obj)
         return
     end
-    local replay, frame = attempt.ghost, attempt.frames
+    obj.globalPlayerIndex = replay.owner or gNetworkPlayers[0].globalIndex
+    local frame = attempt.frames
     if frame < 1 or frame > replay.count then
         obj.header.gfx.node.flags = obj.header.gfx.node.flags | GRAPH_RENDER_INVISIBLE
         return
@@ -146,6 +176,149 @@ local function time_string(frames)
         math.floor(centiseconds / 100) % 60, centiseconds % 100)
 end
 
+-- Exchange recorded local ghosts only with players in the current session.
+-- Each packet is below the engine's bytestring limit; received data is never saved.
+local NET_MAGIC, NET_CHUNK, NET_LIMIT = 'TTM1', 1020, 32 * 1024 * 1024
+local netTick, attemptSerial, nextPeer = 0, 0, 0
+local outgoing = {}
+
+local function peer_index(global)
+    for i = 1, MAX_PLAYERS - 1 do
+        local player = gNetworkPlayers[i]
+        if player and player.connected and player.globalIndex == global then return i end
+    end
+    return nil
+end
+
+local function send_request(index, peer)
+    local me = gNetworkPlayers[0]
+    network_send_bytestring_to(index, true, NET_MAGIC .. 'R' .. string.pack('<I1I2I4',
+        me.globalIndex, attempt.course, peer.token))
+    peer.lastRequest, peer.tries = netTick, peer.tries + 1
+end
+
+local function receive_ghost_packet(data)
+    if type(data) ~= 'string' or #data < 5 or data:sub(1, 4) ~= NET_MAGIC then return end
+    local kind = data:sub(5, 5)
+    if kind == 'R' then
+        if #data ~= 12 then return end
+        local sender, course, token = string.unpack('<I1I2I4', data, 6)
+        local index = peer_index(sender)
+        if not index or course == COURSE_NONE or gNetworkPlayers[index].currCourseNum ~= course then return end
+        local job = outgoing[sender]
+        if job and job.course == course and job.token == token then return end
+        outgoing[sender] = { course = course, token = token, stars = course_stars(course), index = 1, sent = 0 }
+        return
+    end
+    if not attempt or (kind ~= 'D' and kind ~= 'E') then return end
+    if #data < 12 then return end
+    local sender, course, token = string.unpack('<I1I2I4', data, 6)
+    local peer = attempt.peers[sender]
+    if not peer or not peer_index(sender) or course ~= attempt.course or token ~= peer.token then return end
+    peer.lastData = netTick
+    if kind == 'E' then
+        if #data ~= 14 then return end
+        local count = string.unpack('<I2', data, 13)
+        if count > 256 then return end
+        peer.expected = count
+        return
+    end
+    if #data < 19 then return end
+    local star, frames, seq = string.unpack('<I1I4I2', data, 13)
+    if frames < 1 or frames > GHOST_MAX_FRAMES then return end
+    local bytes = frames * GHOST_FRAME_SIZE
+    local chunks = math.ceil(bytes / NET_CHUNK)
+    if seq < 1 or seq > chunks then return end
+    local expectedSize = math.min(NET_CHUNK, bytes - (seq - 1) * NET_CHUNK)
+    if #data ~= 19 + expectedSize then return end
+    local file = peer.files[star]
+    if not file then
+        if peer.bytes + bytes > NET_LIMIT then return end
+        file = { frames = frames, chunks = chunks, parts = {}, received = 0 }
+        peer.files[star], peer.bytes = file, peer.bytes + bytes
+    end
+    if file.frames ~= frames or file.done or file.parts[seq] then return end
+    file.parts[seq], file.received = data:sub(20), file.received + 1
+    if file.received == chunks then
+        local raw = table.concat(file.parts)
+        if #raw ~= bytes then return end
+        file.parts, file.done = nil, true
+        peer.completed = peer.completed + 1
+        local ghost = {
+            data = GHOST_HEADER .. string.pack('<I4', frames) .. raw,
+            count = frames, star = star, owner = sender,
+        }
+        local slot = #attempt.ghosts + 1
+        for i, old in ipairs(attempt.ghosts) do
+            if old.removed then slot = i; break end
+        end
+        attempt.ghosts[slot] = ghost
+    end
+end
+
+local function update_ghost_network()
+    netTick = netTick + 1
+    if attempt then
+        local connected = {}
+        for i = 1, MAX_PLAYERS - 1 do
+            local player = gNetworkPlayers[i]
+            if player and player.connected then
+                local global = player.globalIndex
+                connected[global] = true
+                local peer = attempt.peers[global]
+                if not peer then
+                    attemptSerial = (attemptSerial % 0xFFFFFFFF) + 1
+                    peer = { token = attemptSerial, files = {}, bytes = 0, completed = 0, tries = 0, lastData = netTick }
+                    attempt.peers[global] = peer
+                    send_request(i, peer)
+                elseif (not peer.expected or peer.completed < peer.expected)
+                    and peer.tries < 5 and netTick - math.max(peer.lastData, peer.lastRequest) >= 180 then
+                    send_request(i, peer)
+                end
+            end
+        end
+        for global in pairs(attempt.peers) do
+            if not connected[global] then
+                attempt.peers[global] = nil
+                for _, ghost in ipairs(attempt.ghosts) do
+                    if ghost.owner == global then ghost.removed, ghost.data = true, nil end
+                end
+            end
+        end
+    end
+    -- One chunk per update across all recipients limits traffic in large sessions.
+    for n = 1, MAX_PLAYERS - 1 do
+        local i = (nextPeer + n - 1) % (MAX_PLAYERS - 1) + 1
+        local player = gNetworkPlayers[i]
+        local job = player and player.connected and outgoing[player.globalIndex]
+        if job then
+            nextPeer = i
+            while not job.current and job.index <= #job.stars do
+                job.current = load_ghost(job.course, job.stars[job.index])
+                job.index = job.index + 1
+                if job.current then job.seq, job.sent = 1, job.sent + 1 end
+            end
+            if not job.current then
+                network_send_bytestring_to(i, true, NET_MAGIC .. 'E' .. string.pack('<I1I2I4I2',
+                    gNetworkPlayers[0].globalIndex, job.course, job.token, job.sent))
+                outgoing[player.globalIndex] = nil
+            else
+                local replay = job.current
+                local start = 9 + (job.seq - 1) * NET_CHUNK
+                local payload = replay.data:sub(start, start + NET_CHUNK - 1)
+                network_send_bytestring_to(i, true, NET_MAGIC .. 'D' .. string.pack('<I1I2I4I1I4I2',
+                    gNetworkPlayers[0].globalIndex, job.course, job.token, replay.star, replay.count, job.seq) .. payload)
+                job.seq = job.seq + 1
+                if start + #payload > #replay.data then job.current = nil end
+            end
+            break
+        end
+    end
+    for global in pairs(outgoing) do
+        if not peer_index(global) then outgoing[global] = nil end
+    end
+end
+
 local function on_level_init()
     local np = gNetworkPlayers[0]
     local course = np.currCourseNum
@@ -154,15 +327,17 @@ local function on_level_init()
     elseif not attempt or attempt.course ~= course then
         local selected = np.currActNum and np.currActNum - 1 or -1
         local source = mod_storage_load('ghost_source') or 'auto'
-        local ghost = source ~= 'imported' and selected >= 0 and load_ghost(course, selected) or nil
-        if not ghost and source ~= 'local' then
-            ghost = load_legacy_ghost(np.currLevelNum, np.currAreaIndex, np.currActNum)
+        local ghosts = source ~= 'imported' and load_course_ghosts(course) or {}
+        local selectedGhost
+        for _, ghost in ipairs(ghosts) do
+            if ghost.star == selected then selectedGhost = ghost; break end
         end
-        if not ghost and source ~= 'imported' then
-            local last = tonumber(mod_storage_load(string.format('course_%d_ghost_star', course)))
-            ghost = last and load_ghost(course, last) or nil
+        if not selectedGhost and source ~= 'local' then
+            local imported = load_legacy_ghost(np.currLevelNum, np.currAreaIndex, np.currActNum)
+            if imported then table.insert(ghosts, 1, imported) end
         end
-        attempt = { course = course, frames = 0, recording = {}, ghost = ghost }
+        attempt = { course = course, frames = 0, recording = {}, ghosts = ghosts,
+            peers = {} }
         result = nil
     end
 end
@@ -171,8 +346,26 @@ local function mario_update(m)
     if m.playerIndex == 0 and attempt then
         attempt.frames = attempt.frames + 1
         record_frame(m)
-        if attempt.ghost and not obj_get_first_with_behavior_id(ghost_behavior) then
-            spawn_non_sync_object(ghost_behavior, E_MODEL_MARIO, 0, 0, 0, nil)
+        local present = {}
+        local obj = obj_get_first_with_behavior_id(ghost_behavior)
+        while obj do
+            local nextObj = obj_get_next_with_same_behavior_id(obj)
+            local slot = obj.oBehParams
+            if not attempt.ghosts[slot] or attempt.ghosts[slot].removed
+                or attempt.frames > attempt.ghosts[slot].count or present[slot] then
+                obj_mark_for_deletion(obj)
+            else
+                present[slot] = true
+            end
+            obj = nextObj
+        end
+        for slot, replay in ipairs(attempt.ghosts) do
+            if not replay.removed and attempt.frames <= replay.count and not present[slot] then
+                spawn_non_sync_object(ghost_behavior, E_MODEL_MARIO, 0, 0, 0, function(ghostObj)
+                    ghostObj.oBehParams = slot
+                    ghostObj.globalPlayerIndex = replay.owner or gNetworkPlayers[0].globalIndex
+                end)
+            end
         end
     end
 end
@@ -213,12 +406,19 @@ local function on_hud_render()
     local text = attempt and ('TIME ' .. time_string(attempt.frames))
         or ('TIME ' .. time_string(result.frames) .. '  BEST ' .. time_string(result.best))
     djui_hud_print_text(text, 8, 28, 0.5)
-    if attempt and attempt.ghost then
-        local label = attempt.ghost.legacy and 'GHOST IMPORTED' or string.format('GHOST STAR %d', attempt.ghost.star + 1)
-        djui_hud_print_text(label, 8, 40, 0.5)
+    if attempt and #attempt.ghosts > 0 then
+        local count, ghost = 0, nil
+        for _, replay in ipairs(attempt.ghosts) do
+            if not replay.removed then count, ghost = count + 1, ghost or replay end
+        end
+        local label = count > 1 and string.format('GHOSTS %d', count)
+            or (ghost and ghost.legacy and 'GHOST IMPORTED' or (ghost and string.format('GHOST STAR %d', ghost.star + 1)))
+        if ghost then djui_hud_print_text(label, 8, 40, 0.5) end
     end
 end
 
+hook_event(HOOK_UPDATE, update_ghost_network)
+hook_event(HOOK_ON_PACKET_BYTESTRING_RECEIVE, receive_ghost_packet)
 hook_event(HOOK_ON_LEVEL_INIT, on_level_init)
 hook_event(HOOK_MARIO_UPDATE, mario_update)
 hook_event(HOOK_ON_INTERACT, on_interact)

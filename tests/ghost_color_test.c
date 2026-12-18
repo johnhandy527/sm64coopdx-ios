@@ -17,7 +17,9 @@ void *alloc_display_list(u32 size) {
     allocations[allocationCount++] = p;
     return p;
 }
-struct NetworkPlayer *network_player_from_global_index(u8 index) { (void)index; return &gNetworkPlayers[0]; }
+struct NetworkPlayer *network_player_from_global_index(u8 index) {
+    return &gNetworkPlayers[index == 7 ? 1 : 0];
+}
 enum BehaviorId get_id_from_behavior(const BehaviorScript *behavior) { return (enum BehaviorId)(behavior == NULL ? 0 : behavior[0]); }
 const char *get_behavior_name_from_id(enum BehaviorId id) { return id == 123 ? "bhvTimeTrialGhost" : "other"; }
 static void reset_allocations(void) {
@@ -42,17 +44,19 @@ static void check_alpha(int expected, int expectedLayer) {
     reset_allocations();
 }
 
-static void check_palette(int expectedLayer) {
+static void check_palette_color(int expectedLayer, u8 r, u8 g, u8 b) {
     struct GraphNodeGenerated node = {0};
     assert(geo_mario_set_player_colors(GEO_CONTEXT_RENDER, (struct GraphNode *)&node, NULL));
     assert((node.fnNode.node.flags >> 8) == expectedLayer);
     assert(allocationCount == PLAYER_PART_MAX + 1);
     for (int i = 1; i <= PLAYER_PART_MAX; i++) {
         Lights1 *light = allocations[i];
-        assert(light->l[0].l.col[0] == 20 && light->l[0].l.col[1] == 40 && light->l[0].l.col[2] == 60);
+        assert(light->l[0].l.col[0] == r && light->l[0].l.col[1] == g && light->l[0].l.col[2] == b);
     }
     reset_allocations();
 }
+
+static void check_palette(int expectedLayer) { check_palette_color(expectedLayer, 20, 40, 60); }
 
 int main(void) {
     struct Object ghost = {0}, other = {0}, mario = {0};
@@ -80,6 +84,23 @@ int main(void) {
         assert(gBodyStates[0].modelState == state);
         assert(gNetworkPlayers[0].overridePalette.parts[0][0] == 20);
     }
+
+    /* A remote player's ghost remains translucent and uses that player's palette. */
+    gNetworkPlayers[1].localIndex = 1;
+    for (int p = 0; p < PLAYER_PART_MAX; p++) {
+        gNetworkPlayers[1].overridePalette.parts[p][0] = 80;
+        gNetworkPlayers[1].overridePalette.parts[p][1] = 100;
+        gNetworkPlayers[1].overridePalette.parts[p][2] = 120;
+    }
+    gBodyStates[1].shadeR = gBodyStates[1].shadeG = gBodyStates[1].shadeB = 255;
+    gBodyStates[1].lightR = gBodyStates[1].lightG = gBodyStates[1].lightB = 255;
+    ghost.globalPlayerIndex = 7;
+    gCurGraphNodeProcessingObject = &ghost;
+    check_cap_effect(1);
+    check_alpha(128, LAYER_TRANSPARENT);
+    check_palette_color(LAYER_TRANSPARENT, 80, 100, 120);
+    assert(gNetworkPlayers[0].overridePalette.parts[0][0] == 20);
+    ghost.globalPlayerIndex = 0;
 
     /* Rendering the ghost must not change another object's or Mario's state. */
     gBodyStates[0].modelState = 0;

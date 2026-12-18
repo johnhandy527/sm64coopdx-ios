@@ -28,7 +28,25 @@ In the host's Mods menu, enable **Time Trial** before starting a game. Enter a c
 
 <!-- coderabbit-ai-generated-section:v1:5f60a28b30ef38ca7e62c7e64efa10d5e3da3239aad347d4313359ca8f1c3041 -->
 
-The mod records the fastest completed attempt for each course and star, up to 10 minutes, as a local ghost. On entry it loads the selected act's ghost, or the most recently recorded ghost for that course if none exists; the HUD identifies its star.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:c5937cffa8c8a64fbf881c4be55d486a3898b914f3307c738e93b9682e746747 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:4df31b0ddce52ec51143549a369ea26097135045a08a62906ed864696f6992d4 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:def4ce8d3d0d97d426ec34b513b56a5736b50146beab8ce4bf8b8c38ed84b4bc -->
+
+The mod records the fastest completed attempt for each course and star, up to 10 minutes, as a local ghost. By default, course entry displays all saved local ghosts for that course. The mod also shares saved course ghosts with connected players using the same Time Trial mod; received ghosts stay in memory for the attempt. Large recordings can take time to arrive. The HUD shows the number of ghosts. Ghost ownership is reported by session peers and is not independently verified; shared ghosts do not change local personal bests.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 

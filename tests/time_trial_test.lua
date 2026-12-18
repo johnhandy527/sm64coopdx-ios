@@ -1,7 +1,14 @@
 local hooks, saved, hud = {}, {}, ''
 local commands = {}
-local files, behavior, ghost = {}, nil, nil
+local files, behavior, ghost, objects = {}, nil, nil, {}
 local fs = {}
+setmetatable(fs, { __index = function(_, key)
+    if key == 'numFiles' then local n = 0; for _ in pairs(files) do n = n + 1 end; return n end
+end })
+function fs:get_filename(index)
+    local names = {}; for name in pairs(files) do names[#names + 1] = name end
+    table.sort(names); return names[index + 1]
+end
 local failWrite, failSave = false, false
 
 function fs:get_file(path) return files[path] end
@@ -28,13 +35,29 @@ OBJ_LIST_DEFAULT, OBJ_FLAG_UPDATE_GFX_POS_AND_ANGLE = 1, 2
 GRAPH_RENDER_INVISIBLE, E_MODEL_MARIO = 4, 1
 function hook_behavior(_, _, _, init, loop) behavior = { init = init, loop = loop }; return 1 end
 function obj_scale(obj, scale) obj.scale = scale end
-function obj_mark_for_deletion(obj) obj.deleted = true; ghost = nil end
-function obj_get_first_with_behavior_id() return ghost end
-function spawn_non_sync_object()
-    ghost = { header = { gfx = { node = { flags = 0 }, animInfo = {} } } }
-    behavior.init(ghost)
-    return ghost
+function obj_mark_for_deletion(obj)
+    obj.deleted = true
+    if ghost == obj then ghost = nil; for _, item in ipairs(objects) do if not item.deleted then ghost = item; break end end end
 end
+function obj_get_first_with_behavior_id() return ghost end
+function obj_get_next_with_same_behavior_id(obj)
+    local found = false
+    for _, item in ipairs(objects) do
+        if found and not item.deleted then return item end
+        if item == obj then found = true end
+    end
+end
+function spawn_non_sync_object(_, _, _, _, _, setup)
+    local obj = { header = { gfx = { node = { flags = 0 }, animInfo = {} } } }
+    if setup then setup(obj) end
+    behavior.init(obj)
+    objects[#objects + 1] = obj
+    if not ghost then ghost = obj end
+    return obj
+end
+function network_send_bytestring_to() end
+MAX_PLAYERS = 16
+HOOK_UPDATE, HOOK_ON_PACKET_BYTESTRING_RECEIVE = 6, 7
 function get_mario_vanilla_animation(id) if id >= 0 and id < 200 then return { id = id, loopEnd = 100 } end end
 function get_area_update_counter() return 42 end
 HOOK_ON_LEVEL_INIT, HOOK_MARIO_UPDATE, HOOK_ON_INTERACT, HOOK_ON_DEATH, HOOK_ON_HUD_RENDER = 1, 2, 3, 4, 5
@@ -62,7 +85,7 @@ local remoteMario = { playerIndex = 1 }
 local star = { behavior = 1, oBehParams = 2 << 24 }
 local function enter(course, level)
     gNetworkPlayers[0].currCourseNum, gNetworkPlayers[0].currLevelNum = course, level
-    ghost = nil -- level loading clears the old object
+    ghost, objects = nil, {} -- level loading clears the old objects
     hooks[HOOK_ON_LEVEL_INIT]()
 end
 local function tick(count)
@@ -183,12 +206,12 @@ gNetworkPlayers[0].currActNum = 1
 enter(0, 1)
 enter(4, 1)
 tick(1)
-behavior.loop(ghost)
-assert(ghost.oPosX == 100)
+assert(#objects == 2)
+behavior.loop(objects[1]); behavior.loop(objects[2])
+assert(objects[1].oPosX == 100 and objects[2].oPosX == 200)
 hooks[HOOK_ON_DEATH]()
-local oldObject = ghost
-behavior.loop(oldObject)
-assert(oldObject.deleted and ghost == nil)
+for _, obj in ipairs(objects) do behavior.loop(obj); assert(obj.deleted) end
+assert(ghost == nil)
 -- Format from the supplied MIPS code: table entries contain level, act,
 -- frame count and an absolute RAM pointer; frames are big endian.
 local legacyFrame = '>fi2I2fI1I1I2'
