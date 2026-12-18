@@ -4,11 +4,6 @@
 #define FOR_WINDOWS 0
 #endif
 
-// SetProcessDPIAware is declared by the Windows headers for Vista and newer.
-#if defined(_WIN32) && !defined(_WIN32_WINNT)
-#define _WIN32_WINNT 0x0600
-#endif
-
 #include <SDL2/SDL.h>
 
 #if defined(_WIN32)

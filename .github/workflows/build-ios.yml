@@ -2,12 +2,17 @@ name: Build iOS IPA
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - coderabbit/ios-build-time-trial-mode/c49a8aab
 
 permissions:
   contents: read
 
 jobs:
   build-ios:
+    # Only a deliberate build commit can start the self-hosted runner on push.
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build-ios]') }}
     runs-on: [self-hosted, macOS, ARM64, ios-build]
     timeout-minutes: 120
     steps:
