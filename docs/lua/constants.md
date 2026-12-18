@@ -3519,6 +3519,10 @@
 ## [smlua_hooks.h](#smlua_hooks.h)
 
 ### [enum LuaHookedEventType](#LuaHookedEventType)
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:5147dad116540fcc0131bcc7aae71f2f8cfa6b91556bc4f3a31e838efebb9489 -->
+
 | Identifier | Value |
 | :--------- | :---- |
 | HOOK_UPDATE | 0 |
@@ -3590,7 +3594,10 @@
 | HOOK_ON_DYNOS_PACK_TOGGLED | 66 |
 | HOOK_BEFORE_PLAY_MODE_UPDATE | 67 |
 | HOOK_ON_PLAY_MODE_UPDATE | 68 |
-| HOOK_MAX | 69 |
+| HOOK_ON_RESTART_COURSE | 69 |
+| HOOK_MAX | 70 |
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 [:arrow_up_small:](#)
 

@@ -22,7 +22,13 @@ The hosted build generates its source assets without a ROM, so no ROM upload is 
 
 <!-- coderabbit-ai-generated-section:v1:04e2e417123f90bf3bf025189123f5348b7106131e3a16b00689ea864cb1f249 -->
 
-In the host's Mods menu, enable **Time Trial** before starting a game. Enter a course to start the timer; collecting the first star stops it. The HUD shows the result and the personal best for that course and star, stored locally on each player's device. Death cancels the attempt. Time is measured in game frames at 30 frames per second; pausing a single-player game pauses the timer. Enter the course again for another attempt.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:cd1168883efc227a452bbfafc119de3ef4595396c47b34d99f593962889703db -->
+
+In the host's Mods menu, enable **Time Trial** before starting a game. Enter a course to start the timer; collecting the first star stops it and plays the Koopa the Quick race fanfare. The HUD shows the result and the personal best for that course and star, stored locally on each player's device. Death cancels the attempt. To start a new attempt, choose **Restart Course** in the pause menu and confirm. Restarting affects your local player and preserves saved bests. Time is measured in game frames at 30 frames per second; pausing a single-player game pauses the timer.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 

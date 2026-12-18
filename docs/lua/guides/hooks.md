@@ -161,12 +161,20 @@ The lua functions sent to `hook_event()` will be automatically called by SM64 wh
 | HOOK_BEFORE_PLAY_MODE_UPDATE | Called before the play mode is ran. Return a number to override the play mode to be ran. | `number` playMode |
 | HOOK_ON_PLAY_MODE_UPDATE | Called after the play mode is ran. Return a number to override the change level. | `number` playMode |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:1bd244b1db53500dfdcfdc149c42747b8bc964ebadc33a71eddac0c12f13b911 -->
+
+The `HOOK_ON_RESTART_COURSE` event runs without arguments after the local player confirms a successful restart request from the pause menu, before the level reloads.
+
 ### Parameters
 
 | Field | Type |
 | ----- | ---- |
 | hook_event_type | [HookEventType](#Hook-Event-Types) |
 | func | `Lua Function` (`...`) |
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Lua Example
 

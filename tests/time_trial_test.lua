@@ -1,5 +1,7 @@
 local hooks, saved, hud = {}, {}, ''
 local commands = {}
+local fanfares = 0
+function play_race_fanfare() fanfares = fanfares + 1 end
 local files, behavior, ghost, objects = {}, nil, nil, {}
 local fs = {}
 setmetatable(fs, { __index = function(_, key)
@@ -58,11 +60,13 @@ end
 function network_send_bytestring_to() end
 MAX_PLAYERS = 16
 HOOK_UPDATE, HOOK_ON_PACKET_BYTESTRING_RECEIVE = 6, 7
+HOOK_ON_RESTART_COURSE = 8
 function get_mario_vanilla_animation(id) if id >= 0 and id < 200 then return { id = id, loopEnd = 100 } end end
 function get_area_update_counter() return 42 end
 HOOK_ON_LEVEL_INIT, HOOK_MARIO_UPDATE, HOOK_ON_INTERACT, HOOK_ON_DEATH, HOOK_ON_HUD_RENDER = 1, 2, 3, 4, 5
 COURSE_NONE, LEVEL_ENDING, INTERACT_STAR_OR_KEY, id_bhvBowserKey = 0, 99, 12, 2
 RESOLUTION_N64, FONT_NORMAL = 1, 1
+ACT_STAR_DANCE_EXIT, ACT_STAR_DANCE_NO_EXIT, ACT_STAR_DANCE_WATER, ACT_FALL_AFTER_STAR_GRAB = 101, 102, 103, 104
 gNetworkPlayers = { [0] = { globalIndex = 7, currCourseNum = 0, currLevelNum = 1, currAreaIndex = 1, currActNum = 1 } }
 gLevelValues = { useGlobalStarIds = 0 }
 function hook_event(id, callback) hooks[id] = callback end
@@ -106,15 +110,54 @@ collect(remoteMario, star, true)
 collect(localMario, star, false)
 collect(localMario, { behavior = id_bhvBowserKey, oBehParams = 0 }, true)
 assert(display() == 'TIME 0:01.00')
+assert(fanfares == 0) -- remote, failed and key interactions don't count
 -- A change within a course must not restart the timer.
 enter(1, 2)
 tick(30)
 collect(localMario, star, true)
 assert(saved.course_1_star_2 == '60')
+localMario.action, localMario.actionTimer = ACT_FALL_AFTER_STAR_GRAB, 0
+tick(4)
+assert(fanfares == 0) -- wait for the airborne star dance
+localMario.action, localMario.actionTimer = ACT_STAR_DANCE_EXIT, 0
+tick(1)
+assert(fanfares == 0) -- wait until the normal star music starts
+localMario.actionTimer = 1
+tick(2)
+assert(fanfares == 1) -- play the race fanfare exactly once
+localMario.action, localMario.actionTimer = nil, nil
 assert(files['ghost-1-2.bin'] and files['ghost-1-2.bin'].data:sub(1, 4) == 'TTG1')
 assert(display() == 'TIME 0:02.00  BEST 0:02.00')
 collect(localMario, star, true)
 assert(saved.course_1_star_2 == '60')
+-- Restarting the same course starts a new attempt and preserves saved bests.
+enter(1, 1)
+tick(20)
+hooks[HOOK_ON_RESTART_COURSE]()
+assert(display() == '' and saved.course_1_star_2 == '60')
+enter(1, 1)
+tick(10)
+collect(localMario, star, true)
+assert(display() == 'TIME 0:00.33  BEST 0:00.33')
+assert(saved.course_1_star_2 == '10')
+tick(1)
+assert(fanfares == 2) -- nonstop/other actions play without waiting for a dance
+-- Restarting before a pending fanfare does not leak it into the next attempt.
+enter(0, 1)
+enter(1, 1)
+tick(3)
+collect(localMario, star, true)
+hooks[HOOK_ON_RESTART_COURSE]()
+enter(1, 1)
+tick(1)
+assert(fanfares == 2)
+-- Restore the earlier best for the replay checks below.
+saved.course_1_star_2 = '60'
+files['ghost-1-2.bin'] = nil
+enter(0, 1)
+enter(1, 1)
+tick(60)
+collect(localMario, star, true)
 enter(0, 1)
 enter(1, 1)
 tick(1)

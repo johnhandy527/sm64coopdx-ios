@@ -13,12 +13,46 @@
 #include "pc/network/network.h"
 #include "pc/lua/smlua_hooks.h"
 #include "game/object_helpers.h"
+#include "game/area.h"
+#include "course_table.h"
+#include "level_table.h"
+#include "data/dynos.c.h"
 #include "behavior_table.h"
 
 bool gDjuiPanelPauseCreated = false;
 
 static void djui_panel_pause_resume(UNUSED struct DjuiBase* caller) {
     djui_panel_shutdown();
+}
+
+static bool djui_panel_pause_can_restart_course(void) {
+    return !gDjuiInMainMenu && gCurrCourseNum > COURSE_NONE &&
+           find_object_with_behavior(bhvActSelector) == NULL;
+}
+
+static void djui_panel_pause_restart_yes(UNUSED struct DjuiBase* caller) {
+    if (!djui_panel_pause_can_restart_course()) { return; }
+    // Bowser arenas share the preceding stage's course number.
+    s32 courseLevel = 0;
+    switch (gCurrLevelNum) {
+        case LEVEL_BOWSER_1: courseLevel = LEVEL_BITDW; break;
+        case LEVEL_BOWSER_2: courseLevel = LEVEL_BITFS; break;
+        case LEVEL_BOWSER_3: courseLevel = LEVEL_BITS; break;
+    }
+    bool scheduled = courseLevel ? dynos_warp_to_level(courseLevel, 1, gCurrActNum)
+                                 : dynos_warp_restart_level();
+    if (!scheduled) {
+        djui_popup_create(DLANG(PAUSE, RESTART_UNAVAILABLE), 2);
+        return;
+    }
+    smlua_call_event_hooks(HOOK_ON_RESTART_COURSE);
+    djui_panel_shutdown();
+}
+
+static void djui_panel_pause_restart(struct DjuiBase* caller) {
+    if (!djui_panel_pause_can_restart_course()) { return; }
+    djui_panel_confirm_create(caller, DLANG(PAUSE, RESTART_TITLE),
+                              DLANG(PAUSE, RESTART_CONFIRM), djui_panel_pause_restart_yes);
 }
 
 void djui_panel_pause_quit_yes(UNUSED struct DjuiBase* caller) {
@@ -107,6 +141,9 @@ void djui_panel_pause_create(struct DjuiBase* caller) {
             djui_button_create(body, DLANG(PAUSE, MOD_MENU), DJUI_BUTTON_STYLE_NORMAL, djui_panel_mod_menu_create);
         }
 
+        if (djui_panel_pause_can_restart_course()) {
+            djui_button_create(body, DLANG(PAUSE, RESTART_COURSE), DJUI_BUTTON_STYLE_NORMAL, djui_panel_pause_restart);
+        }
         djui_button_create(body, DLANG(PAUSE, RESUME), DJUI_BUTTON_STYLE_NORMAL, djui_panel_pause_resume);
 
         if (gNetworkType == NT_SERVER) {

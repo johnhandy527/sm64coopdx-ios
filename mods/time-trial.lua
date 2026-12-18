@@ -3,6 +3,7 @@
 -- incompatible: gamemode
 
 local attempt = nil
+local pendingRaceFanfare = false
 local result = nil
 
 -- Ghosts are local visual replays, sampled at the same 30 Hz as the timer.
@@ -362,8 +363,10 @@ local function on_level_init()
     local course = np.currCourseNum
     if course == COURSE_NONE or np.currLevelNum == LEVEL_ENDING then
         finish_attempt()
+        pendingRaceFanfare = false
     elseif not attempt or attempt.course ~= course then
         finish_attempt()
+        pendingRaceFanfare = false
         local selected = np.currActNum and np.currActNum - 1 or -1
         local source = mod_storage_load('ghost_source') or 'auto'
         local ghosts = source ~= 'imported' and load_course_ghosts(course) or {}
@@ -382,6 +385,16 @@ local function on_level_init()
 end
 
 local function mario_update(m)
+    if m.playerIndex == 0 and pendingRaceFanfare then
+        local dancing = m.action == ACT_STAR_DANCE_EXIT or m.action == ACT_STAR_DANCE_NO_EXIT
+            or m.action == ACT_STAR_DANCE_WATER
+        -- The star dance normally starts its own music. Play after that update;
+        -- an airborne star grab reaches the dance only after Mario lands.
+        if m.action ~= ACT_FALL_AFTER_STAR_GRAB and (not dancing or m.actionTimer > 0) then
+            pendingRaceFanfare = false
+            play_race_fanfare()
+        end
+    end
     if m.playerIndex == 0 and attempt then
         attempt.frames = attempt.frames + 1
         record_frame(m)
@@ -429,12 +442,14 @@ local function on_interact(m, obj, interaction, interacted)
         mod_storage_save(string.format('course_%d_ghost_star', attempt.course), tostring(star))
     end
     result = { frames = frames, best = best }
+    pendingRaceFanfare = true
     finish_attempt()
 end
 
 local function on_death()
     finish_attempt()
     result = nil
+    pendingRaceFanfare = false
 end
 
 local function on_hud_render()
@@ -462,6 +477,8 @@ hook_event(HOOK_ON_LEVEL_INIT, on_level_init)
 hook_event(HOOK_MARIO_UPDATE, mario_update)
 hook_event(HOOK_ON_INTERACT, on_interact)
 hook_event(HOOK_ON_DEATH, on_death)
+-- Older versions of the game don't expose the restart event.
+if HOOK_ON_RESTART_COURSE then hook_event(HOOK_ON_RESTART_COURSE, on_death) end
 hook_event(HOOK_ON_HUD_RENDER, on_hud_render)
 
 hook_chat_command('ghost', '[auto|local|imported] select ghost on next course entry', function(message)

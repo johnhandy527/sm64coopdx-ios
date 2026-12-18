@@ -36,6 +36,7 @@ local function make_client(global, savedFiles)
     e.GRAPH_RENDER_INVISIBLE, e.E_MODEL_MARIO = 4, 1
     e.HOOK_ON_LEVEL_INIT, e.HOOK_MARIO_UPDATE, e.HOOK_ON_INTERACT, e.HOOK_ON_DEATH, e.HOOK_ON_HUD_RENDER = 1, 2, 3, 4, 5
     e.HOOK_UPDATE, e.HOOK_ON_PACKET_BYTESTRING_RECEIVE = 6, 7
+    e.HOOK_ON_RESTART_COURSE = 8
     e.COURSE_NONE, e.LEVEL_ENDING, e.INTERACT_STAR_OR_KEY, e.id_bhvBowserKey = 0, 99, 12, 2
     e.RESOLUTION_N64, e.FONT_NORMAL = 1, 1
     e.hook_event = function(id, fn) hooks[id] = fn end
@@ -66,6 +67,8 @@ local function make_client(global, savedFiles)
     e.djui_hud_set_font = function() end
     e.djui_hud_set_color = function() end
     e.djui_hud_print_text = function() end
+    e.play_race_fanfare = function() end
+    e.ACT_STAR_DANCE_EXIT, e.ACT_STAR_DANCE_NO_EXIT, e.ACT_STAR_DANCE_WATER, e.ACT_FALL_AFTER_STAR_GRAB = 101, 102, 103, 104
     e.network_send_bytestring_to = function(index, reliable, data)
         assert(reliable and #data <= 2985)
         local peer = assert(e.gNetworkPlayers[index])
@@ -128,6 +131,13 @@ reorderChunks = true
 for _ = 1, 12 do step({a, b}) end
 local pa, pb = positions(a), positions(b)
 for _, key in ipairs({'7:100', '7:200', '8:300', '8:400'}) do assert(pa[key] and pb[key], key) end
+-- Restarting one player requests a fresh copy of each connected player's ghosts.
+a.hooks[a.env.HOOK_ON_RESTART_COURSE]()
+for _, obj in ipairs(a.objects) do obj.deleted = true end -- level reload
+a.hooks[a.env.HOOK_ON_LEVEL_INIT]()
+for _ = 1, 12 do step({a, b}) end
+pa = positions(a)
+for _, key in ipairs({'7:100', '7:200', '8:300', '8:400'}) do assert(pa[key], key) end
 -- Invalid or truncated packets do not crash or change the local recordings.
 a.hooks[a.env.HOOK_ON_PACKET_BYTESTRING_RECEIVE]('TTM1D')
 a.hooks[a.env.HOOK_ON_PACKET_BYTESTRING_RECEIVE]('TTM1E\0')
