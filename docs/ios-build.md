@@ -28,7 +28,13 @@ On the task branch, a commit containing `[build-ios]` uses GitHub-hosted Intel m
 
 The hosted build generates its source assets without a ROM, so no ROM upload is required. For a local build, place the US ROM at `baserom.us.z64` and extract the verified SDL 2.32.10 release source into `lib/SDL2-source`, then run `./build_ios.sh all` on macOS. To build without a ROM locally, run `IOS_BUILD_WITHOUT_ROM=1 ./build_ios.sh all`. The expected SDL archive SHA-256 is `5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165`.
 
-For a Jenkins build on a macOS agent, see [Jenkins iOS build](jenkins-ios.md).
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e5aaf86b08baf8079a8a2f9ed55a9ed40e52d65a3e3056c4cb853a469ea198b5 -->
+
+For a Jenkins build on a macOS agent, see [Jenkins iOS build](jenkins-ios.md). For CircleCI, see [CircleCI iOS build](circleci-ios.md).
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
