@@ -32,7 +32,13 @@ The hosted build generates its source assets without a ROM, so no ROM upload is 
 
 <!-- coderabbit-ai-generated-section:v1:e5aaf86b08baf8079a8a2f9ed55a9ed40e52d65a3e3056c4cb853a469ea198b5 -->
 
-For a Jenkins build on a macOS agent, see [Jenkins iOS build](jenkins-ios.md). For CircleCI, see [CircleCI iOS build](circleci-ios.md).
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:fd2d5388c9662303486a44c4c6a78661151e612be090d30c8a1b7ed690a427e2 -->
+
+For a Jenkins build on a macOS agent, see [Jenkins iOS build](jenkins-ios.md).
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
