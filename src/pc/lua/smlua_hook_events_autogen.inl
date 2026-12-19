@@ -1981,3 +1981,39 @@ bool smlua_call_event_hooks_HOOK_ON_RESTART_COURSE() {
     }
     return hookResult;
 }
+
+bool smlua_call_event_hooks_HOOK_ON_ACT_SELECT(s32 courseNum, s32 levelNum, s32 actIndex, s32 visibleStars) {
+    lua_State *L = gLuaState;
+    if (L == NULL) { return false; }
+    bool hookResult = false;
+
+    struct LuaHookedEvent *hook = &sHookedEvents[HOOK_ON_ACT_SELECT];
+    for (int i = 0; i < hook->count; i++) {
+        s32 prevTop = lua_gettop(L);
+
+        // push the callback onto the stack
+        lua_rawgeti(L, LUA_REGISTRYINDEX, hook->reference[i]);
+
+        // push courseNum
+        lua_pushinteger(L, courseNum);
+
+        // push levelNum
+        lua_pushinteger(L, levelNum);
+
+        // push actIndex
+        lua_pushinteger(L, actIndex);
+
+        // push visibleStars
+        lua_pushinteger(L, visibleStars);
+
+        // call the callback
+        if (0 != smlua_call_hook(L, 4, 0, 0, hook->mod[i], hook->modFile[i])) {
+            LOG_LUA("Failed to call the callback for hook %s - '%s/%s'", sLuaHookedEventTypeName[HOOK_ON_ACT_SELECT], hook->mod[i]->relativePath, hook->modFile[i]->relativePath);
+            continue;
+        }
+        hookResult = true;
+
+        lua_settop(L, prevTop);
+    }
+    return hookResult;
+}

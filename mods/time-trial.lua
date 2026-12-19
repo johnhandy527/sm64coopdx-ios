@@ -5,6 +5,7 @@
 local attempt = nil
 local pendingRaceFanfare = false
 local result = nil
+local actSelect = nil
 
 -- Ghosts are local visual replays, sampled at the same 30 Hz as the timer.
 -- The PC port's .m64 files contain controller input, not ghost positions.
@@ -405,6 +406,7 @@ local function finish_attempt()
 end
 
 local function on_level_init()
+    actSelect = nil
     local np = gNetworkPlayers[0]
     local course = np.currCourseNum
     if course == COURSE_NONE or np.currLevelNum == LEVEL_ENDING then
@@ -502,7 +504,54 @@ local function on_death()
     pendingRaceFanfare = false
 end
 
+-- The engine reports the selected act; cache file reads until the selection
+-- changes so drawing the menu does not repeatedly load replay files.
+local function on_act_select(course, level, selected, visibleStars)
+    if selected < 0 or selected >= visibleStars or course == COURSE_NONE then
+        actSelect = nil
+        return
+    end
+    if actSelect and actSelect.course == course and actSelect.level == level and actSelect.star == selected then return end
+    actSelect = { course = course, level = level, star = selected,
+        personal = load_ghost(course, selected),
+        developer = developer_sample(course, level, 1, selected) }
+end
+
+local function draw_ghost_icon(x, y, red, green, blue)
+    djui_hud_set_color(red, green, blue, 255)
+    djui_hud_render_rect(x + 1, y, 6, 1)
+    djui_hud_render_rect(x, y + 1, 8, 5)
+    djui_hud_render_rect(x, y + 6, 2, 2)
+    djui_hud_render_rect(x + 3, y + 6, 2, 1)
+    djui_hud_render_rect(x + 6, y + 6, 2, 2)
+    djui_hud_set_color(0, 0, 0, 255)
+    djui_hud_render_rect(x + 2, y + 2, 1, 1)
+    djui_hud_render_rect(x + 5, y + 2, 1, 1)
+end
+
+local function draw_act_select()
+    djui_hud_set_resolution(RESOLUTION_N64)
+    djui_hud_set_font(FONT_NORMAL)
+    djui_hud_set_color(0, 0, 0, 170)
+    djui_hud_render_rect(5, 5, 125, 39)
+    djui_hud_set_color(255, 255, 255, 255)
+    djui_hud_print_text('STAR ' .. (actSelect.star + 1), 9, 7, 0.35)
+    draw_ghost_icon(9, 18, actSelect.personal and 255 or 100, actSelect.personal and 255 or 100, actSelect.personal and 255 or 100)
+    djui_hud_set_color(255, 255, 255, 255)
+    djui_hud_print_text(actSelect.personal and ('GHOST ' .. time_string(actSelect.personal.count)) or 'NO SAVED GHOST', 21, 18, 0.35)
+    draw_ghost_icon(9, 30, actSelect.developer and 255 or 100, actSelect.developer and 32 or 100, actSelect.developer and 32 or 100)
+    djui_hud_set_color(255, 255, 255, 255)
+    djui_hud_print_text(actSelect.developer and ('SAMPLE DEV ' .. time_string(actSelect.developer.count)) or 'NO DEV GHOST', 21, 30, 0.35)
+end
+
 local function on_hud_render()
+    if actSelect then
+        if obj_get_first_with_behavior_id(id_bhvActSelector) then
+            draw_act_select()
+            return
+        end
+        actSelect = nil
+    end
     if not attempt and not result then return end
     djui_hud_set_resolution(RESOLUTION_N64)
     djui_hud_set_font(FONT_NORMAL)
@@ -533,6 +582,7 @@ hook_event(HOOK_ON_INTERACT, on_interact)
 hook_event(HOOK_ON_DEATH, on_death)
 -- Older versions of the game don't expose the restart event.
 if HOOK_ON_RESTART_COURSE then hook_event(HOOK_ON_RESTART_COURSE, on_death) end
+if HOOK_ON_ACT_SELECT then hook_event(HOOK_ON_ACT_SELECT, on_act_select) end
 hook_event(HOOK_ON_HUD_RENDER, on_hud_render)
 
 hook_chat_command('ghost', '[auto|local|imported] select ghost on next course entry', function(message)

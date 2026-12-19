@@ -23,6 +23,7 @@
 #include "prevent_bss_reordering.h"
 #include "pc/network/network.h"
 #include "pc/lua/utils/smlua_misc_utils.h"
+#include "pc/lua/smlua_hooks.h"
 #include "engine/math_util.h"
 #include "game/print.h"
 #include "game/level_info.h"
@@ -218,6 +219,7 @@ void bhv_act_selector_loop(void) {
             sStarSelectorModels[i]->oStarSelectorType = STAR_SELECTOR_NOT_SELECTED;
         }
     }
+    smlua_call_event_hooks(HOOK_ON_ACT_SELECT, gCurrCourseNum, gCurrLevelNum, sSelectedActIndex, sVisibleStars);
 }
 
 /**

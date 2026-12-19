@@ -1,5 +1,6 @@
 local hooks, saved, hud = {}, {}, ''
 local commands = {}
+local selectorVisible, selectorTexts, selectorRects = false, {}, 0
 local fanfares = 0
 function play_race_fanfare() fanfares = fanfares + 1 end
 local files, behavior, ghost, objects = {}, nil, nil, {}
@@ -41,7 +42,10 @@ function obj_mark_for_deletion(obj)
     obj.deleted = true
     if ghost == obj then ghost = nil; for _, item in ipairs(objects) do if not item.deleted then ghost = item; break end end end
 end
-function obj_get_first_with_behavior_id() return ghost end
+function obj_get_first_with_behavior_id(id)
+    if id == id_bhvActSelector then return selectorVisible and {} or nil end
+    return ghost
+end
 function obj_get_next_with_same_behavior_id(obj)
     local found = false
     for _, item in ipairs(objects) do
@@ -61,6 +65,7 @@ function network_send_bytestring_to() end
 MAX_PLAYERS = 16
 HOOK_UPDATE, HOOK_ON_PACKET_BYTESTRING_RECEIVE = 6, 7
 HOOK_ON_RESTART_COURSE = 8
+HOOK_ON_ACT_SELECT, id_bhvActSelector = 9, 300
 function get_mario_vanilla_animation(id) if id >= 0 and id < 200 then return { id = id, loopEnd = 100 } end end
 function get_area_update_counter() return 42 end
 HOOK_ON_LEVEL_INIT, HOOK_MARIO_UPDATE, HOOK_ON_INTERACT, HOOK_ON_DEATH, HOOK_ON_HUD_RENDER = 1, 2, 3, 4, 5
@@ -82,7 +87,9 @@ function djui_hud_set_color() end
 local developerHud
 function djui_hud_print_text(text, x, y)
     if y == 28 then hud = text elseif y == 52 then developerHud = text end
+    selectorTexts[#selectorTexts + 1] = text
 end
+function djui_hud_render_rect() selectorRects = selectorRects + 1 end
 
 dofile('mods/time-trial.lua')
 local localMario = { playerIndex = 0, marioObj = { header = { gfx = {
@@ -386,4 +393,32 @@ developerHud = nil
 tick(1)
 hooks[HOOK_ON_HUD_RENDER]()
 assert(developerHud == nil)
+-- Act select reports the actual selected star, shows saved replay data and
+-- sample developer times, and does not leak the panel into gameplay.
+local function selector(course, level, index, visible)
+    hooks[HOOK_ON_ACT_SELECT](course, level, index, visible)
+    selectorTexts, selectorRects = {}, 0
+    hooks[HOOK_ON_HUD_RENDER]()
+    return table.concat(selectorTexts, '|')
+end
+selectorVisible = true
+local panel = selector(COURSE_BOB, LEVEL_BOB, 0, 6)
+assert(panel:find('STAR 1', 1, true) and panel:find('GHOST 0:11.00', 1, true))
+assert(panel:find('SAMPLE DEV 1:10.00', 1, true) and selectorRects == 15)
+panel = selector(COURSE_BOB, LEVEL_BOB, 5, 6)
+assert(panel:find('STAR 6', 1, true) and panel:find('NO SAVED GHOST', 1, true))
+assert(panel:find('SAMPLE DEV 0:45.00', 1, true))
+panel = selector(COURSE_BOB, LEVEL_BOB, 3, 6)
+assert(panel:find('NO SAVED GHOST', 1, true) and panel:find('NO DEV GHOST', 1, true))
+panel = selector(COURSE_BOB, LEVEL_BOB, 2, 6)
+assert(panel:find('NO SAVED GHOST', 1, true)) -- malformed replay is not advertised
+panel = selector(2, 8, 0, 6)
+assert(panel:find('NO DEV GHOST', 1, true))
+panel = selector(COURSE_BOB, LEVEL_BOB, 6, 6)
+assert(selectorRects == 0) -- invalid selection does not draw a panel
+selector(COURSE_BOB, LEVEL_BOB, 0, 6)
+selectorVisible = false
+selectorTexts, selectorRects = {}, 0
+hooks[HOOK_ON_HUD_RENDER]()
+assert(selectorRects == 0 and not table.concat(selectorTexts, '|'):find('NO DEV GHOST', 1, true))
 print('Time Trial and ghost tests passed')
