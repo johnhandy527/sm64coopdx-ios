@@ -28,7 +28,17 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          brew install make pkg-config sdl2 glew glfw coreutils
+          for attempt in 1 2 3; do
+            if brew install make pkg-config sdl2 glew glfw coreutils; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Homebrew dependency installation failed after three attempts." >&2
+              exit 1
+            fi
+            echo "Homebrew dependency installation failed; retrying in 15 seconds." >&2
+            sleep 15
+          done
           command -v gmake
           command -v gcp
 
