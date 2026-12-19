@@ -21,13 +21,25 @@ local LEGACY_FRAME = '>fi2I2fI1I1I2'
 local LEGACY_FRAME_SIZE = 16
 -- Demonstration paths, not recordings of completed runs. Coordinates and
 -- times are illustrative and can be replaced with actual developer replays.
--- Each waypoint is {frame, x, y, z}; stars use zero-based IDs.
+-- Each waypoint is {frame, x, approximate floor height, z}.
 local DEVELOPER_GHOST_FLAG = 0x10000 -- also used by mario_misc.c
+local SAMPLE_STEP_CYCLE_DISTANCE = 190
+local SAMPLE_FLOOR_TOLERANCE = 320
 local DEVELOPER_SAMPLES = {
     [0] = { count = 2100, points = {
         {1, -6558, 0, 6464}, {330, -4200, 0, 4500},
-        {660, -2800, 0, 1800}, {990, -3000, 886, -3300},
-        {1320, 524, 2825, -5400}, {1650, 1680, 3835, -5523},
+        -- Follow the mountain road used by Koopa, rather than cutting up
+        -- the side of the mountain between widely spaced points.
+        {490, -2720, 0, 1120}, {540, -1720, 0, 120},
+        {640, 560, 630, -840}, {735, 2700, 1571, -1500},
+        {880, 6240, 1943, -3500}, {985, 6380, 2066, -6180},
+        {1100, 4000, 2390, -7720}, {1280, -120, 2608, -5515},
+        {1310, -180, 2641, -4860}, {1380, 580, 2769, -3380},
+        {1450, 2216, 2900, -2126}, {1500, 3167, 2965, -1870},
+        {1580, 4880, 3037, -3416}, {1670, 5020, 3181, -5760},
+        {1750, 3940, 3514, -6800}, {1840, 1290, 3768, -5793},
+        {1920, 1150, 3900, -3670}, {2000, 2980, 4046, -2930},
+        {2055, 4180, 4242, -4220},
         {2100, 1636, 4242, -5567},
     } },
     [5] = { count = 1350, points = {
@@ -46,14 +58,18 @@ end
 
 local function sample_position(sample, frame)
     local points = sample.points
+    local distance = 0
     for i = 2, #points do
         local a, b = points[i - 1], points[i]
+        local dx, dz = b[2] - a[2], b[4] - a[4]
+        local length = math.sqrt(dx * dx + dz * dz)
         if frame <= b[1] then
             local t = (frame - a[1]) / (b[1] - a[1])
-            local yaw = math.floor(math.atan(b[2] - a[2], b[4] - a[4]) * 32768 / math.pi)
-            return a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t,
-                a[4] + (b[4] - a[4]) * t, yaw
+            local yaw = math.floor(math.atan(dx, dz) * 32768 / math.pi)
+            return a[2] + dx * t, a[3] + (b[3] - a[3]) * t,
+                a[4] + dz * t, yaw, distance + length * t
         end
+        distance = distance + length
     end
 end
 
@@ -159,15 +175,28 @@ local function ghost_loop(obj)
         return
     end
     local x, y, z, pitch, yaw, roll, anim, animFrame, animYTrans, level, area
+    local np = gNetworkPlayers[0]
+    local animation
     if replay.developer then
-        x, y, z, yaw = sample_position(replay.sample, frame)
-        local walking = get_mario_vanilla_animation(72)
-        if not x or not walking or walking.loopEnd <= 0 then
+        level, area = replay.level, replay.area
+        if level ~= np.currLevelNum or area ~= np.currAreaIndex then
             obj.header.gfx.node.flags = obj.header.gfx.node.flags | GRAPH_RENDER_INVISIBLE
             return
         end
-        pitch, roll, anim, animFrame, animYTrans, level, area = 0, 0, 72,
-            (frame - 1) % walking.loopEnd, 0, replay.level, replay.area
+        local distance
+        x, y, z, yaw, distance = sample_position(replay.sample, frame)
+        local floor = x and find_floor_height(x, y + SAMPLE_FLOOR_TOLERANCE, z)
+        anim = MARIO_ANIM_WALKING
+        animation = get_mario_vanilla_animation(anim)
+        if not floor or floor <= gLevelValues.floorLowerLimit or math.abs(floor - y) > SAMPLE_FLOOR_TOLERANCE
+            or not animation or animation.loopEnd <= animation.loopStart then
+            obj.header.gfx.node.flags = obj.header.gfx.node.flags | GRAPH_RENDER_INVISIBLE
+            return
+        end
+        local cycle = (distance % SAMPLE_STEP_CYCLE_DISTANCE) / SAMPLE_STEP_CYCLE_DISTANCE
+        animFrame = animation.loopStart + math.floor(cycle * (animation.loopEnd - animation.loopStart))
+        -- Use the same root translation as normal Mario (init_mario).
+        y, pitch, roll, animYTrans = floor, 0, 0, 0xBD
     elseif replay.legacy then
         local marker
         x, y, yaw, z, marker, anim, animFrame = string.unpack(
@@ -182,8 +211,7 @@ local function ghost_loop(obj)
         x, y, z, pitch, yaw, roll, anim, animFrame, animYTrans, level, area = string.unpack(
             GHOST_FRAME, replay.data, 9 + (frame - 1) * GHOST_FRAME_SIZE)
     end
-    local np = gNetworkPlayers[0]
-    local animation = anim >= 0 and anim < 1024 and get_mario_vanilla_animation(anim) or nil
+    animation = animation or (anim >= 0 and anim < 1024 and get_mario_vanilla_animation(anim) or nil)
     if level ~= np.currLevelNum or area ~= np.currAreaIndex or not animation
         or animFrame < 0 or animFrame >= animation.loopEnd or animYTrans < -32768 or animYTrans > 32767
         or x ~= x or y ~= y or z ~= z or math.abs(x) > 100000 or math.abs(y) > 100000 or math.abs(z) > 100000 then

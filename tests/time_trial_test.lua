@@ -66,7 +66,13 @@ MAX_PLAYERS = 16
 HOOK_UPDATE, HOOK_ON_PACKET_BYTESTRING_RECEIVE = 6, 7
 HOOK_ON_RESTART_COURSE = 8
 HOOK_ON_ACT_SELECT, id_bhvActSelector = 9, 300
-function get_mario_vanilla_animation(id) if id >= 0 and id < 200 then return { id = id, loopEnd = 100 } end end
+MARIO_ANIM_WALKING = 72
+function get_mario_vanilla_animation(id) if id >= 0 and id < 200 then return { id = id, loopStart = 0, loopEnd = 100 } end end
+local floorHeight, floorQueries = 64, 0
+function find_floor_height()
+    floorQueries = floorQueries + 1
+    return floorHeight
+end
 function get_area_update_counter() return 42 end
 HOOK_ON_LEVEL_INIT, HOOK_MARIO_UPDATE, HOOK_ON_INTERACT, HOOK_ON_DEATH, HOOK_ON_HUD_RENDER = 1, 2, 3, 4, 5
 COURSE_NONE, LEVEL_ENDING, INTERACT_STAR_OR_KEY, id_bhvBowserKey = 0, 99, 12, 2
@@ -74,7 +80,7 @@ COURSE_BOB, LEVEL_BOB = 1, 9
 RESOLUTION_N64, FONT_NORMAL = 1, 1
 ACT_STAR_DANCE_EXIT, ACT_STAR_DANCE_NO_EXIT, ACT_STAR_DANCE_WATER, ACT_FALL_AFTER_STAR_GRAB = 101, 102, 103, 104
 gNetworkPlayers = { [0] = { globalIndex = 7, currCourseNum = 0, currLevelNum = 1, currAreaIndex = 1, currActNum = 1 } }
-gLevelValues = { useGlobalStarIds = 0 }
+gLevelValues = { useGlobalStarIds = 0, floorLowerLimit = -11000 }
 function hook_event(id, callback) hooks[id] = callback end
 function hook_chat_command(name, help, callback) commands[name] = callback end
 function djui_chat_message_create() end
@@ -367,12 +373,27 @@ assert(sample)
 behavior.loop(sample)
 assert((sample.header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) == 0)
 assert(sample.oPosX == -6558 and sample.oPosZ == 6464)
-tick(329)
+assert(sample.oPosY == 64 and sample.header.gfx.animInfo.animYTrans == 0xBD)
+floorHeight = 88
+tick(1)
 behavior.loop(sample)
-assert(sample.oPosX == -4200 and sample.oPosZ == 4500)
-gNetworkPlayers[0].currAreaIndex = 2
+assert(sample.oPosY == 88 and sample.header.gfx.animInfo.animFrame > 1)
+floorHeight = gLevelValues.floorLowerLimit
 behavior.loop(sample)
 assert((sample.header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) ~= 0)
+floorHeight = -600
+behavior.loop(sample)
+assert((sample.header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) ~= 0)
+floorHeight = 64
+tick(328)
+behavior.loop(sample)
+assert(sample.oPosX == -4200 and sample.oPosZ == 4500)
+assert((sample.header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) == 0)
+gNetworkPlayers[0].currAreaIndex = 2
+local queriesBeforeAreaChange = floorQueries
+behavior.loop(sample)
+assert((sample.header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) ~= 0)
+assert(floorQueries == queriesBeforeAreaChange)
 gNetworkPlayers[0].currAreaIndex = 1
 collect(localMario, { behavior = 1, oBehParams = 0 }, true)
 assert(saved.course_1_star_0 == '330')
