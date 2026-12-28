@@ -68,7 +68,8 @@ not attempted here for that reason.
    `./build_ios.sh all` produces `sm64coopdx.ipa` in the repository root and
    prints its byte size for the `"size"` field of `apps.json`.
 2. **The macOS CI job.** `.github/workflows/build-ios.yaml` runs on `macos-15`
-   with the base ROM supplied through the `BASEROM_US_Z64_B64` secret, uploads
+   with the base ROM downloaded from the URL in the `BASEROM_US_Z64_URL` secret
+   (secrets cap at 48 KB, so the ROM is pointed to rather than stored), uploads
    the IPA as a build artifact, and attaches it to the GitHub release when a
    `v*` tag is pushed. That image (macOS 15.8, Xcode 16.4, iOS 18.x SDKs, CMake
    4.4.3 preinstalled) gets `pkg-config`, `glew` and `sdl2` from Homebrew first,
@@ -77,6 +78,8 @@ not attempted here for that reason.
    entry of `apps.json`.
 
 ```
-gh secret set BASEROM_US_Z64_B64 --body "$(base64 -w0 baserom.us.z64)"
+# host your own dump, then store only the pointer: secrets are capped at 48 KB
+gh secret set BASEROM_US_Z64_URL --body "https://example.com/baserom.us.z64"
+gh secret set BASEROM_US_Z64_SHA1 --body "<sha1 of that file>"   # optional
 git tag v151.2.0 && git push origin v151.2.0
 ```

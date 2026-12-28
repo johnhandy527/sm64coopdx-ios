@@ -61,12 +61,20 @@ git tag v151.2.0 && git push origin v151.2.0
 ```
 
 The [Build iOS IPA](.github/workflows/build-ios.yaml) workflow runs on a macOS
-runner, builds the IPA, attaches it to that release and prints its size. It needs
-the base ROM as a repository secret, since the ROM cannot live in the repo:
+runner, builds the IPA, attaches it to that release and prints its size.
+
+The ROM cannot live in the repo, and it cannot live in a secret either: GitHub
+caps secrets at **48 KB**, while an 8 MiB ROM is ~11 MB once base64 encoded. So
+host your own dump somewhere the runner can reach and store only the pointer:
 
 ```
-gh secret set BASEROM_US_Z64_B64 --body "$(base64 -w0 baserom.us.z64)"
+gh secret set BASEROM_US_Z64_URL   --body "https://example.com/baserom.us.z64"
+gh secret set BASEROM_US_Z64_TOKEN --body "<token>"   # only if that source is private
+gh secret set BASEROM_US_Z64_SHA1  --body "<sha1>"    # optional integrity check
 ```
+
+The step downloads it, refuses anything that is not exactly 8388608 bytes, and
+verifies the sha1 when one is set.
 
 You can also run it from **Actions → Build iOS IPA → Run workflow** and download
 the IPA as an artifact instead of publishing a release.

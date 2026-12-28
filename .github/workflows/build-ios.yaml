@@ -10,7 +10,10 @@ name: Build iOS IPA
 # secret containing it base64 encoded:
 #
 #   base64 -i baserom.us.z64 | pbcopy        # macOS
-#   gh secret set BASEROM_US_Z64_B64 --body "$(base64 -w0 baserom.us.z64)"
+#   gh secret set BASEROM_US_Z64_URL --body "<https url of your own dump>"
+#   (secrets are capped at 48 KB, so the 8 MiB ROM itself cannot be a secret;
+#    only the pointer to it can. BASEROM_US_Z64_TOKEN and BASEROM_US_Z64_SHA1
+#    are optional.)
 #
 # The version comes from the top entry of apps.json unless one is passed to the
 # manual run, which is what build_ios.sh already does for local builds.
@@ -80,21 +83,50 @@ jobs:
           cmake --version
 
       - name: Provide the base ROM
+        # GitHub secrets are capped at 48 KB. An 8 MiB ROM is ~11 MB once base64
+        # encoded, so it cannot live in a secret; the secret is a pointer to a copy
+        # you host yourself (a release asset in a private repo, S3, your server).
         env:
-          ROM_B64: ${{ secrets.BASEROM_US_Z64_B64 }}
+          ROM_URL: ${{ secrets.BASEROM_US_Z64_URL }}
+          ROM_TOKEN: ${{ secrets.BASEROM_US_Z64_TOKEN }}
+          ROM_SHA1: ${{ secrets.BASEROM_US_Z64_SHA1 }}
         run: |
-          if [ -z "$ROM_B64" ]; then
-            echo "::error::BASEROM_US_Z64_B64 is not set. Add it as a repository secret (base64 of baserom.us.z64) so CI can build the IPA."
+          if [ -z "${ROM_URL:-}" ]; then
+            echo "::error::BASEROM_US_Z64_URL is not set. Secrets are limited to 48 KB, so the 8 MiB ROM cannot be stored as a secret itself: set BASEROM_US_Z64_URL to an https URL serving your own dump, plus BASEROM_US_Z64_TOKEN if that source is private."
             exit 1
           fi
-          # python rather than base64(1): the -d/-D/--decode flags differ between
-          # BSD and GNU, and this runs on macOS
-          python3 -c 'import base64, os; open("baserom.us.z64","wb").write(base64.b64decode(os.environ["ROM_B64"]))'
-          SIZE=$(stat -f%z baserom.us.z64)
+
+          ARGS=(-fsSL --retry 3 --retry-delay 2)
+          if [ -n "${ROM_TOKEN:-}" ]; then
+            ARGS+=(-H "Authorization: Bearer $ROM_TOKEN")
+          fi
+
+          rm -f baserom.us.z64
+          set +e
+          # curl's stderr names the host, and the URL is a secret: keep the exit
+          # code (6 DNS, 7 connect, 22 HTTP) and drop the message
+          curl "${ARGS[@]}" "$ROM_URL" -o baserom.us.z64 2>/dev/null
+          RC=$?
+          set -e
+          if [ "$RC" -ne 0 ]; then
+            echo "::error::could not download BASEROM_US_Z64_URL (curl exit $RC: 6 DNS, 7 connect, 22 HTTP error). Check the URL, the token, and that a hosted runner can reach the source."
+            exit 1
+          fi
+
+          SIZE=$(wc -c < baserom.us.z64 | tr -d ' ')
           echo "baserom.us.z64 is $SIZE bytes"
           if [ "$SIZE" -ne 8388608 ]; then
-            echo "::error::baserom.us.z64 should be exactly 8388608 bytes (8 MiB). Check the secret."
+            echo "::error::baserom.us.z64 should be exactly 8388608 bytes (8 MiB); got $SIZE. That is not the US ROM."
             exit 1
+          fi
+
+          if [ -n "${ROM_SHA1:-}" ]; then
+            GOT=$(shasum -a 1 baserom.us.z64 | cut -d' ' -f1)
+            if [ "$GOT" != "$ROM_SHA1" ]; then
+              echo "::error::baserom.us.z64 sha1 mismatch: got $GOT, expected $ROM_SHA1"
+              exit 1
+            fi
+            echo "sha1 matches BASEROM_US_Z64_SHA1"
           fi
 
       - name: Check prerequisites
