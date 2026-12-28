@@ -8,6 +8,17 @@ sm64coopdx itself is maintained by the Coop Deluxe Team, continuing sm64ex-coop 
 
 sm64coopdx is moddable via Lua, similar to Roblox and Garry's Mod's Lua APIs. To get started, click [here](docs/lua/lua.md) to see the Lua documentation. If you want to contribute to the repo, you can view the C documentation [here](docs/c/c.md).
 
+## Builds
+
+Installable IPAs are published on
+[Releases](https://github.com/johnhandy527/sm64coopdx-ios/releases) and served to
+AltStore/SideStore through `apps.json`. The IPA version comes from the top entry
+of that file, so cutting a release is: add a version there, tag `v<version>`, and
+let the macOS CI job build and attach the IPA (`SIDELOAD.md` has the details).
+The current release is **151.2.0**, which adds the time controls, ghost recording,
+time trial with developer ghosts, optional rollback netcode and the 100% save
+file button.
+
 ## Time control
 
 Emulator style time controls are built in, in the spirit of Blinx the Time

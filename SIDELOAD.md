@@ -14,7 +14,7 @@ For any option, the first step is to download and setup a **Sideloading tool** (
 
 ### Option 1: Install .ipa directly
 
-1. Download the `.ipa` from [Releases](https://github.com/LeoManrique/sm64coopdx-ios/releases/latest).
+1. Download the `.ipa` from [Releases](https://github.com/johnhandy527/sm64coopdx-ios/releases/latest).
 2. Use your **Sideloading tool** to install it on your device, signed with your Apple ID.
 3. Trust the certificate on the device, re-sign when needed.
 
@@ -23,12 +23,48 @@ For any option, the first step is to download and setup a **Sideloading tool** (
 If you use [AltStore](https://altstore.io/) or [SideStore](https://sidestore.io/), the easiest way to install and get update notifications automatically is to add this source:
 
 ```
-https://raw.githubusercontent.com/LeoManrique/sm64coopdx-ios/main/apps.json
+https://raw.githubusercontent.com/johnhandy527/sm64coopdx-ios/main/apps.json
 ```
 
 In the app, go to **Sources → +**, paste that URL, then install SM64CoopDX from the source. New releases will show up as updates without re-downloading anything manually.
 
 *SideStore* apparently has the option to automatically re-install the app, so it doesn't expire every 7 day. I haven't tested this myself yet.
+
+## Cutting a release IPA
+
+The IPA version is not typed anywhere twice: `build_ios.sh` reads the **top
+version in `apps.json`** and stamps it onto `CFBundleShortVersionString` and
+`CFBundleVersion`, so the bundle, the AltStore/SideStore source feed and the
+release tag cannot drift apart.
+
+1. Add a version entry to the top of `apps.json` (version, date, `downloadURL`
+   pointing at the release tag, description). Its `version` is what gets built.
+2. Build it, either locally or in CI:
+
+```
+./build_ios.sh all            # macOS + Xcode + baserom.us.z64, writes sm64coopdx.ipa
+```
+
+or push a tag and let GitHub Actions do it:
+
+```
+git tag v151.2.0 && git push origin v151.2.0
+```
+
+The [Build iOS IPA](.github/workflows/build-ios.yaml) workflow runs on a macOS
+runner, builds the IPA, attaches it to that release and prints its size. It needs
+the base ROM as a repository secret, since the ROM cannot live in the repo:
+
+```
+gh secret set BASEROM_US_Z64_B64 --body "$(base64 -w0 baserom.us.z64)"
+```
+
+You can also run it from **Actions → Build iOS IPA → Run workflow** and download
+the IPA as an artifact instead of publishing a release.
+
+3. Fill in `"size"` in the new `apps.json` entry with the byte size the build
+   printed. AltStore/SideStore use it for the download progress, and it can only
+   be known after the IPA exists.
 
 ## Get updated instructions
 
@@ -49,7 +85,7 @@ Include:
 - What I need to install on my computer (if anything)
 - How long the signature lasts and how I refresh it
 
-The app I'm sideloading is https://github.com/LeoManrique/sm64coopdx-ios/releases/latest.
+The app I'm sideloading is https://github.com/johnhandy527/sm64coopdx-ios/releases/latest.
 Nothing jailbreak-related.
 ```
 

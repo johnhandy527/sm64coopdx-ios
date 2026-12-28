@@ -128,12 +128,15 @@ ipa() {
     fi
 
     echo "==> Packaging IPA..."
+    # resolve the destination before cd-ing, $OLDPWD is fragile inside a subshell
+    OUT_DIR="$(pwd)"
     TMPDIR=$(mktemp -d)
     mkdir -p "$TMPDIR/Payload"
     cp -R "$APP_PATH" "$TMPDIR/Payload/"
-    (cd "$TMPDIR" && zip -r -q "$OLDPWD/$IPA_NAME" Payload/)
+    (cd "$TMPDIR" && zip -r -q "$OUT_DIR/$IPA_NAME" Payload/)
     rm -rf "$TMPDIR"
-    echo "==> Created $IPA_NAME ($(du -h "$IPA_NAME" | cut -f1))"
+    # the exact byte size is what goes into the "size" field of apps.json
+    echo "==> Created $IPA_NAME ($(du -h "$OUT_DIR/$IPA_NAME" | cut -f1), $(wc -c < "$OUT_DIR/$IPA_NAME" | tr -d ' ') bytes)"
 }
 
 # ---- Full pipeline ----

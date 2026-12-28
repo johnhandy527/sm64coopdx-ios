@@ -17,6 +17,13 @@
       "appPermissions": { "entitlements": [], "privacy": {} },
       "versions": [
         {
+          "version": "151.2.0",
+          "date": "2026-12-28",
+          "downloadURL": "https://github.com/johnhandy527/sm64coopdx-ios/releases/download/v151.2.0/sm64coopdx.ipa",
+          "minOSVersion": "15.0",
+          "localizedDescription": "Time controls: save states, load states, rewind, fast forward, slow motion, pause with frame step, and ghost recording. Time trial with developer ghosts. Optional rollback netcode, and a 100% save file button in the pause menu."
+        },
+        {
           "version": "151.1.0",
           "date": "2026-09-20",
           "size": 9790397,

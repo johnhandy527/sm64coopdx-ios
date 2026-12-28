@@ -1,0 +1,101 @@
+name: Build iOS IPA
+
+# The IPA can only be produced on macOS with the iOS SDK, so this is the way to
+# get one out of CI. Two entry points:
+#
+#   - tag push (v1.2.3): build and attach sm64coopdx.ipa to that GitHub release
+#   - workflow_dispatch: build and leave the IPA as a downloadable artifact
+#
+# The base ROM cannot live in the repository, so it comes from a repository
+# secret containing it base64 encoded:
+#
+#   base64 -i baserom.us.z64 | pbcopy        # macOS
+#   gh secret set BASEROM_US_Z64_B64 --body "$(base64 -w0 baserom.us.z64)"
+#
+# The version comes from the top entry of apps.json unless one is passed to the
+# manual run, which is what build_ios.sh already does for local builds.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to stamp on the IPA (default: top apps.json entry)"
+        required: false
+        type: string
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  ipa:
+    name: Build sm64coopdx.ipa
+    runs-on: macos-14
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Work out the version
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          APPS_VERSION=$(python3 -c 'import json;print(json.load(open("apps.json"))["apps"][0]["versions"][0]["version"])')
+          echo "apps.json top version: $APPS_VERSION"
+          if [ -n "$REQUESTED_VERSION" ]; then
+            echo "APP_VERSION=$REQUESTED_VERSION" >> "$GITHUB_ENV"
+          else
+            echo "APP_VERSION=$APPS_VERSION" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install CMake
+        run: command -v cmake >/dev/null || brew install cmake
+
+      - name: Provide the base ROM
+        env:
+          ROM_B64: ${{ secrets.BASEROM_US_Z64_B64 }}
+        run: |
+          if [ -z "$ROM_B64" ]; then
+            echo "::error::BASEROM_US_Z64_B64 is not set. Add it as a repository secret (base64 of baserom.us.z64) so CI can build the IPA."
+            exit 1
+          fi
+          # python rather than base64(1): the -d/-D/--decode flags differ between
+          # BSD and GNU, and this runs on macOS
+          python3 -c 'import base64, os; open("baserom.us.z64","wb").write(base64.b64decode(os.environ["ROM_B64"]))'
+          SIZE=$(stat -f%z baserom.us.z64)
+          echo "baserom.us.z64 is $SIZE bytes"
+          if [ "$SIZE" -ne 8388608 ]; then
+            echo "::error::baserom.us.z64 should be exactly 8388608 bytes (8 MiB). Check the secret."
+            exit 1
+          fi
+
+      - name: Build assets, iOS app and IPA
+        run: ./build_ios.sh all
+
+      - name: Report the IPA
+        run: |
+          ls -l sm64coopdx.ipa
+          SIZE=$(stat -f%z sm64coopdx.ipa)
+          echo "IPA size: $SIZE bytes"
+          echo "### sm64coopdx.ipa" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- version: ${APP_VERSION:-$APPS_JSON_VERSION}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- size: $SIZE bytes" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Paste \`\"size\": $SIZE\` into the matching apps.json version entry." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64coopdx-ipa
+          path: sm64coopdx.ipa
+          if-no-files-found: error
+
+      - name: Attach the IPA to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" sm64coopdx.ipa --clobber
