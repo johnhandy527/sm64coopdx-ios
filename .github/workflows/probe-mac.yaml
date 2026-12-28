@@ -1,0 +1,171 @@
+name: Probe Mac
+
+# The IPA can only be produced on macOS with the iOS SDK, so this is the way to
+# get one out of CI. Two entry points:
+#
+#   - tag push (v1.2.3): build and attach sm64coopdx.ipa to that GitHub release
+#   - workflow_dispatch: build and leave the IPA as a downloadable artifact
+#
+# The base ROM cannot live in the repository, so it comes from a repository
+# secret containing it base64 encoded:
+#
+#   base64 -i baserom.us.z64 | pbcopy        # macOS
+#   gh secret set BASEROM_US_Z64_URL --body "<https url of your own dump>"
+#   (secrets are capped at 48 KB, so the 8 MiB ROM itself cannot be a secret;
+#    only the pointer to it can. BASEROM_US_Z64_TOKEN and BASEROM_US_Z64_SHA1
+#    are optional.)
+#
+# The version comes from the top entry of apps.json unless one is passed to the
+# manual run, which is what build_ios.sh already does for local builds.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to stamp on the IPA (default: top apps.json entry)"
+        required: false
+        type: string
+  push:
+    tags:
+      - "probe-mac-*"
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    name: Build sm64coopdx.ipa
+    # macos-14 was retired on 2026-11-02 and jobs pinned to it are killed with an
+    # error, so this is the oldest image that still exists. macos-15 is arm64 and
+    # ships Xcode 16.x with the iOS 18 SDKs; macos-26 only has Xcode 26, which is a
+    # bigger jump than this build needs.
+    runs-on: macos-15
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Work out the version
+        env:
+          # github.event.inputs, not inputs: the inputs context only exists for
+          # workflow_dispatch/workflow_call, and referencing it on a tag push makes
+          # GitHub reject the entire workflow at queue time (startup_failure with
+          # zero jobs, which is what v151.2.0 hit).
+          REQUESTED_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          APPS_VERSION=$(python3 -c 'import json;print(json.load(open("apps.json"))["apps"][0]["versions"][0]["version"])')
+          echo "apps.json top version: $APPS_VERSION"
+          echo "APPS_JSON_VERSION=$APPS_VERSION" >> "$GITHUB_ENV"
+          if [ -n "$REQUESTED_VERSION" ]; then
+            echo "APP_VERSION=$REQUESTED_VERSION" >> "$GITHUB_ENV"
+          else
+            echo "APP_VERSION=$APPS_VERSION" >> "$GITHUB_ENV"
+          fi
+
+      - name: Check the tag matches apps.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          if [ "$TAG_VERSION" != "$APPS_JSON_VERSION" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match apps.json top version ${APPS_JSON_VERSION}. Bump apps.json first, otherwise the source feed keeps advertising the old version."
+            exit 1
+          fi
+          echo "tag $GITHUB_REF_NAME matches apps.json ($APPS_JSON_VERSION)"
+
+      - name: Show the toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version) at $(xcrun --sdk iphoneos --show-sdk-path)"
+          xcodebuild -showsdks | sed -n '/iOS/,/^$/p'
+
+      - name: Install build dependencies
+        run: |
+          # The asset step is a full desktop build, so it needs the same Homebrew
+          # packages a desktop build does: glew (pkg-config --libs glew), sdl2
+          # (sdl2-config) and pkg-config itself. CMake is preinstalled on the image.
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          brew install pkg-config glew sdl2
+          cmake --version
+
+      - name: Provide the base ROM
+        # GitHub secrets are capped at 48 KB. An 8 MiB ROM is ~11 MB once base64
+        # encoded, so it cannot live in a secret; the secret is a pointer to a copy
+        # you host yourself (a release asset in a private repo, S3, your server).
+        env:
+          ROM_URL: ${{ secrets.BASEROM_US_Z64_URL }}
+          ROM_TOKEN: ${{ secrets.BASEROM_US_Z64_TOKEN }}
+          ROM_SHA1: ${{ secrets.BASEROM_US_Z64_SHA1 }}
+        run: |
+          if [ -z "${ROM_URL:-}" ]; then
+            echo "::error::BASEROM_US_Z64_URL is not set. Secrets are limited to 48 KB, so the 8 MiB ROM cannot be stored as a secret itself: set BASEROM_US_Z64_URL to an https URL serving your own dump, plus BASEROM_US_Z64_TOKEN if that source is private."
+            exit 1
+          fi
+
+          ARGS=(-fsSL --retry 3 --retry-delay 2)
+          if [ -n "${ROM_TOKEN:-}" ]; then
+            ARGS+=(-H "Authorization: Bearer $ROM_TOKEN")
+          fi
+
+          rm -f baserom.us.z64
+          set +e
+          # curl's stderr names the host, and the URL is a secret: keep the exit
+          # code (6 DNS, 7 connect, 22 HTTP) and drop the message
+          curl "${ARGS[@]}" "$ROM_URL" -o baserom.us.z64 2>/dev/null
+          RC=$?
+          set -e
+          if [ "$RC" -ne 0 ]; then
+            echo "::error::could not download BASEROM_US_Z64_URL (curl exit $RC: 6 DNS, 7 connect, 22 HTTP error). Check the URL, the token, and that a hosted runner can reach the source."
+            exit 1
+          fi
+
+          SIZE=$(wc -c < baserom.us.z64 | tr -d ' ')
+          echo "baserom.us.z64 is $SIZE bytes"
+          if [ "$SIZE" -ne 8388608 ]; then
+            echo "::error::baserom.us.z64 should be exactly 8388608 bytes (8 MiB); got $SIZE. That is not the US ROM."
+            exit 1
+          fi
+
+          if [ -n "${ROM_SHA1:-}" ]; then
+            GOT=$(shasum -a 1 baserom.us.z64 | cut -d' ' -f1)
+            if [ "$GOT" != "$ROM_SHA1" ]; then
+              echo "::error::baserom.us.z64 sha1 mismatch: got $GOT, expected $ROM_SHA1"
+              exit 1
+            fi
+            echo "sha1 matches BASEROM_US_Z64_SHA1"
+          fi
+
+      - name: Check prerequisites
+        run: ./build_ios.sh preflight
+
+      - name: Build assets, iOS app and IPA
+        run: ./build_ios.sh all
+
+      - name: Report the IPA
+        run: |
+          ls -l sm64coopdx.ipa
+          SIZE=$(stat -f%z sm64coopdx.ipa)
+          echo "IPA size: $SIZE bytes"
+          echo "### sm64coopdx.ipa" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- version: ${APP_VERSION:-$APPS_JSON_VERSION}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- size: $SIZE bytes" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Paste \`\"size\": $SIZE\` into the matching apps.json version entry." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64coopdx-ipa
+          path: sm64coopdx.ipa
+          if-no-files-found: error
+
+      - name: Attach the IPA to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" sm64coopdx.ipa --clobber
