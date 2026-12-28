@@ -1,4 +1,4 @@
-name: Probe Ubuntu
+name: Probe p2
 
 # The IPA can only be produced on macOS with the iOS SDK, so this is the way to
 # get one out of CI. Two entry points:
@@ -27,7 +27,7 @@ on:
         type: string
   push:
     tags:
-      - "probe-ubuntu-*"
+      - "probep2-*"
 
 permissions:
   contents: write
@@ -43,43 +43,6 @@ jobs:
     timeout-minutes: 180
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Work out the version
-        env:
-          # github.event.inputs, not inputs: the inputs context only exists for
-          # workflow_dispatch/workflow_call, and referencing it on a tag push makes
-          # GitHub reject the entire workflow at queue time (startup_failure with
-          # zero jobs, which is what v151.2.0 hit).
-          REQUESTED_VERSION: ${{ github.event.inputs.version }}
-        run: |
-          APPS_VERSION=$(python3 -c 'import json;print(json.load(open("apps.json"))["apps"][0]["versions"][0]["version"])')
-          echo "apps.json top version: $APPS_VERSION"
-          echo "APPS_JSON_VERSION=$APPS_VERSION" >> "$GITHUB_ENV"
-          if [ -n "$REQUESTED_VERSION" ]; then
-            echo "APP_VERSION=$REQUESTED_VERSION" >> "$GITHUB_ENV"
-          else
-            echo "APP_VERSION=$APPS_VERSION" >> "$GITHUB_ENV"
-          fi
-
-      - name: Check the tag matches apps.json
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          if [ "$TAG_VERSION" != "$APPS_JSON_VERSION" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} does not match apps.json top version ${APPS_JSON_VERSION}. Bump apps.json first, otherwise the source feed keeps advertising the old version."
-            exit 1
-          fi
-          echo "tag $GITHUB_REF_NAME matches apps.json ($APPS_JSON_VERSION)"
-
-      - name: Show the toolchain
-        run: |
-          sw_vers
-          xcodebuild -version
-          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version) at $(xcrun --sdk iphoneos --show-sdk-path)"
-          xcodebuild -showsdks | sed -n '/iOS/,/^$/p'
-
       - name: Install build dependencies
         run: |
           # The asset step is a full desktop build, so it needs the same Homebrew
@@ -135,37 +98,3 @@ jobs:
             fi
             echo "sha1 matches BASEROM_US_Z64_SHA1"
           fi
-
-      - name: Check prerequisites
-        run: ./build_ios.sh preflight
-
-      - name: Build assets, iOS app and IPA
-        run: ./build_ios.sh all
-
-      - name: Report the IPA
-        run: |
-          ls -l sm64coopdx.ipa
-          SIZE=$(stat -f%z sm64coopdx.ipa)
-          echo "IPA size: $SIZE bytes"
-          echo "### sm64coopdx.ipa" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "- version: ${APP_VERSION:-$APPS_JSON_VERSION}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- size: $SIZE bytes" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Paste \`\"size\": $SIZE\` into the matching apps.json version entry." >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload the IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: sm64coopdx-ipa
-          path: sm64coopdx.ipa
-          if-no-files-found: error
-
-      - name: Attach the IPA to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" sm64coopdx.ipa --clobber

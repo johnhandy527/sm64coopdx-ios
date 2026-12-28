@@ -1,0 +1,78 @@
+name: Probe p3
+
+# The IPA can only be produced on macOS with the iOS SDK, so this is the way to
+# get one out of CI. Two entry points:
+#
+#   - tag push (v1.2.3): build and attach sm64coopdx.ipa to that GitHub release
+#   - workflow_dispatch: build and leave the IPA as a downloadable artifact
+#
+# The base ROM cannot live in the repository, so it comes from a repository
+# secret containing it base64 encoded:
+#
+#   base64 -i baserom.us.z64 | pbcopy        # macOS
+#   gh secret set BASEROM_US_Z64_URL --body "<https url of your own dump>"
+#   (secrets are capped at 48 KB, so the 8 MiB ROM itself cannot be a secret;
+#    only the pointer to it can. BASEROM_US_Z64_TOKEN and BASEROM_US_Z64_SHA1
+#    are optional.)
+#
+# The version comes from the top entry of apps.json unless one is passed to the
+# manual run, which is what build_ios.sh already does for local builds.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to stamp on the IPA (default: top apps.json entry)"
+        required: false
+        type: string
+  push:
+    tags:
+      - "probep3-*"
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    name: Build sm64coopdx.ipa
+    # macos-14 was retired on 2026-11-02 and jobs pinned to it are killed with an
+    # error, so this is the oldest image that still exists. macos-15 is arm64 and
+    # ships Xcode 16.x with the iOS 18 SDKs; macos-26 only has Xcode 26, which is a
+    # bigger jump than this build needs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Check prerequisites
+        run: ./build_ios.sh preflight
+
+      - name: Build assets, iOS app and IPA
+        run: ./build_ios.sh all
+
+      - name: Report the IPA
+        run: |
+          ls -l sm64coopdx.ipa
+          SIZE=$(stat -f%z sm64coopdx.ipa)
+          echo "IPA size: $SIZE bytes"
+          echo "### sm64coopdx.ipa" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- version: ${APP_VERSION:-$APPS_JSON_VERSION}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- size: $SIZE bytes" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Paste \`\"size\": $SIZE\` into the matching apps.json version entry." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64coopdx-ipa
+          path: sm64coopdx.ipa
+          if-no-files-found: error
+
+      - name: Attach the IPA to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" sm64coopdx.ipa --clobber
