@@ -19,7 +19,8 @@
 #include "pc/emulator/emu_ghost.h"
 
 #define EMU_GHOST_FPS          30
-#define EMU_GHOST_MAX_SECONDS  60
+#define EMU_GHOST_DEFAULT_SECONDS (3 * 60)
+#define EMU_GHOST_MAX_SECONDS  (10 * 60)
 #define EMU_GHOST_MAX_FRAMES   (EMU_GHOST_FPS * EMU_GHOST_MAX_SECONDS)
 #define EMU_GHOST_ALPHA        0x98
 #define EMU_GHOST_BEHPARAM     0x47480000 // 'GH'
@@ -41,7 +42,7 @@ struct EmuGhostFrame {
 static struct EmuGhostFrame *sFrames = NULL;
 static u32 sFrameCount = 0;
 static u32 sFrameCapacity = 0;
-static u32 sTargetFrames = EMU_GHOST_FPS * 10;
+static u32 sTargetFrames = EMU_GHOST_FPS * EMU_GHOST_DEFAULT_SECONDS;
 
 static bool sRecording = false;
 static bool sPlaying = false;
@@ -146,14 +147,16 @@ bool emu_ghost_start_recording(void) {
     sRecordArea = gCurrAreaIndex;
     sRecording = true;
 
-    if (sFrames == NULL) {
-        sFrameCapacity = 512;
-        sFrames = malloc(sizeof(struct EmuGhostFrame) * sFrameCapacity);
-        if (sFrames == NULL) {
-            sFrameCapacity = 0;
+    // Size the buffer for the whole recording up front: a three minute ghost is
+    // a few megabytes, and reallocating that mid-run would hitch the frame.
+    if (sFrameCapacity < sTargetFrames) {
+        struct EmuGhostFrame *grown = realloc(sFrames, sizeof(struct EmuGhostFrame) * sTargetFrames);
+        if (grown == NULL) {
             sRecording = false;
             return false;
         }
+        sFrames = grown;
+        sFrameCapacity = sTargetFrames;
     }
 
     return true;

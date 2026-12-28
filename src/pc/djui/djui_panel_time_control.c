@@ -20,13 +20,13 @@ static const u32 sFFValues[]       = { 2, 3, 4, 6, 8, 16 };
 static const u32 sSlowValues[]     = { 2, 3, 4, 8 };
 static const u32 sMemoryValues[]   = { 16, 32, 64, 128, 256, 512 };
 static const u32 sIntervalValues[] = { 1, 2, 3, 6, 12 };
-static const u32 sGhostLengthValues[] = { 5, 10, 15, 20, 30, 60 };
+static const u32 sGhostLengthValues[] = { 30, 60, 120, 180, 300, 600 };
 
 static char* sFFChoices[6]       = { "2x", "3x", "4x", "6x", "8x", "16x" };
 static char* sSlowChoices[4]     = { "1/2", "1/3", "1/4", "1/8" };
 static char* sMemoryChoices[6]   = { "16 MB", "32 MB", "64 MB", "128 MB", "256 MB", "512 MB" };
 static char* sIntervalChoices[5] = { "Every frame", "Every 2", "Every 3", "Every 6", "Every 12" };
-static char* sGhostLengthChoices[6] = { "5 s", "10 s", "15 s", "20 s", "30 s", "60 s" };
+static char* sGhostLengthChoices[6] = { "30 s", "1 min", "2 min", "3 min", "5 min", "10 min" };
 static char* sSlotChoices[EMU_STATE_SLOT_COUNT] = { "Slot 1", "Slot 2", "Slot 3", "Slot 4", "Slot 5", "Slot 6", "Slot 7", "Slot 8" };
 
 static u32 find_choice(const u32 *values, u32 count, u32 value, u32 fallback) {
@@ -128,7 +128,7 @@ static void djui_panel_time_control_settings_create(struct DjuiBase* caller) {
     sIntervalChoice = find_choice(sIntervalValues, 5, configEmuRewindInterval, 2);
     djui_selectionbox_create(body, DLANG(TIME, REWIND_INTERVAL), sIntervalChoices, 5, &sIntervalChoice, djui_panel_time_control_apply_interval);
 
-    sGhostLengthChoice = find_choice(sGhostLengthValues, 6, configEmuGhostLength, 1);
+    sGhostLengthChoice = find_choice(sGhostLengthValues, 6, configEmuGhostLength, 3);
     djui_selectionbox_create(body, DLANG(TIME, GHOST_LENGTH), sGhostLengthChoices, 6, &sGhostLengthChoice, djui_panel_time_control_apply_ghost_length);
 
     djui_checkbox_create(body, DLANG(TIME, SHOW_INDICATOR), &configEmuShowIndicator, NULL);

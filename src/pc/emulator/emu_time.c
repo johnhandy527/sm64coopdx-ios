@@ -582,7 +582,12 @@ void emu_time_toggle_record(void) {
 
     if (emu_ghost_start_recording()) {
         char message[128];
-        snprintf(message, sizeof(message), DLANG(TIME, RECORD_STARTED_FORMAT), (int)(emu_ghost_record_total() / 30));
+        u32 seconds = emu_ghost_record_total() / 30;
+        if (seconds >= 60) {
+            snprintf(message, sizeof(message), DLANG(TIME, RECORD_STARTED_MINUTES_FORMAT), (int)(seconds / 60));
+        } else {
+            snprintf(message, sizeof(message), DLANG(TIME, RECORD_STARTED_FORMAT), (int)seconds);
+        }
         emu_time_popup(message);
     } else {
         emu_time_popup(DLANG(TIME, RECORD_FAILED));

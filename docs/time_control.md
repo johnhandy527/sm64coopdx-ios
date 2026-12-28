@@ -37,7 +37,7 @@ The panel gives you one button per action:
 | Slow Motion | runs one game iteration every 1/2 - 1/8 ticks |
 | Pause Time | freezes the world; input, menus and rendering stay alive |
 | Step One Frame | freezes the world and advances exactly one frame |
-| Record Ghost | records you for a few seconds, then plays it back as a ghost |
+| Record Ghost | records you for 3 minutes, then plays it back as a ghost |
 | Ghost On / Off | shows or hides the ghost |
 | Settings | slot, speeds, rewind budget, snapshot rate, ghost length, HUD indicator, hotkeys |
 
@@ -141,8 +141,8 @@ history is dropped instead of being applied to the wrong geometry.
 ## Record / ghost
 
 `Record Ghost` records the local Mario for `time_ghost_length` seconds (default
-10 s, 30 frames per second) and then immediately plays that recording back as a
-translucent ghost standing in the level. The ghost loops, so you can race the
+180 s = 3 minutes, 30 frames per second) and then immediately plays that
+recording back as a translucent ghost standing in the level. The ghost loops, so you can race the
 route you just took. Pressing `Record Ghost` again throws the old recording away
 and starts a new one; `Ghost On / Off` shows or hides the existing ghost.
 
@@ -159,7 +159,10 @@ struct EmuGhostFrame {
 ```
 
 Frames are captured once per game iteration, right after the world update, so a
-frame always matches what was just drawn.
+frame always matches what was just drawn. A frame is 568 bytes, so a 3 minute
+ghost costs about 3 MB of RAM (10 minutes, the maximum, is about 10 MB); the
+whole buffer is allocated when recording starts so a long take never hitches on a
+realloc.
 
 ### How the ghost is drawn
 
@@ -199,7 +202,7 @@ time_fast_forward_speed   2..16   (game iterations per tick)
 time_slow_speed           2..16   (1/N game speed)
 time_rewind_memory_mb     8..512  (rewind ring budget)
 time_rewind_interval      1..60   (game frames between snapshots)
-time_ghost_length         1..60   (seconds of ghost to record)
+time_ghost_length         1..600  (seconds of ghost to record, default 180)
 time_show_indicator       true/false
 ```
 

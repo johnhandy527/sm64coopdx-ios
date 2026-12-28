@@ -209,7 +209,7 @@ unsigned int configEmuFastForwardSpeed            = 4;
 unsigned int configEmuSlowSpeed                   = 3;
 unsigned int configEmuRewindMemoryMB              = 64;
 unsigned int configEmuRewindInterval              = 3;
-unsigned int configEmuGhostLength                 = 10;
+unsigned int configEmuGhostLength                 = 180; // 3 minutes
 bool         configEmuShowIndicator               = true;
 unsigned int configStickDeadzone                  = 16;
 unsigned int configRumbleStrength                 = 50;
@@ -956,8 +956,8 @@ NEXT_OPTION:
     if (configEmuRewindMemoryMB > 512) { configEmuRewindMemoryMB = 512; }
     if (configEmuRewindInterval < 1)  { configEmuRewindInterval = 1; }
     if (configEmuRewindInterval > 60) { configEmuRewindInterval = 60; }
-    if (configEmuGhostLength < 1)  { configEmuGhostLength = 1; }
-    if (configEmuGhostLength > 60) { configEmuGhostLength = 60; }
+    if (configEmuGhostLength < 1)   { configEmuGhostLength = 1; }
+    if (configEmuGhostLength > 600) { configEmuGhostLength = 600; }
 
     gMasterVolume = (f32)configMasterVolume / 127.0f;
 
