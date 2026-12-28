@@ -72,21 +72,12 @@ The packer rewrites only the generated block, and one ghost per level/area wins
 (later files replace earlier ones). `python3 tools/ghost_pack.py inspect
 ghosts/*.ghost` prints the header of each file.
 
-### The sample ghost
+### No ghosts ship with the repo
 
-The repo ships `ghosts/sample_1_1.ghost`, a five second hover loop at the world
-origin in Bob-omb Battlefield (level 1, area 1), baked into the binary. It is a
-**placeholder that exists to prove the pipeline end to end** — format, embedding,
-loading, playback, pacing — without needing a recorded run. It is not gameplay
-content: walk into a time trial in BFB and you will see a Mario-shaped ghost
-drifting in a slow circle. Replace it:
-
-```
-python3 tools/ghost_pack.py pack ghosts/dev_*.ghost   # your real ghosts
-```
-
-and delete `ghosts/sample_1_1.ghost`, or regenerate a track of your own with
-`python3 tools/ghost_pack.py demo out.ghost --level 9 --area 1`.
+The generated table is empty on purpose: a developer ghost is a real recorded
+run, and inventing one would just put fake content in the game. Until you bake
+one in, a course has no developer ghost, the panel says so, and a time trial
+still works — it times you, stores your best and records your run.
 
 ## Files
 
@@ -96,8 +87,8 @@ and delete `ghosts/sample_1_1.ghost`, or regenerate a track of your own with
 | `src/pc/emulator/emu_ghost.c` | the two ghost instances (local + developer) and their objects |
 | `src/pc/emulator/emu_ghost_file.c` | `.ghost` read/write and animation resolution |
 | `src/pc/emulator/emu_dev_ghosts.c` | disk/binary lookup, generated table, saving a run |
-| `tools/ghost_pack.py` | pack, inspect and demo ghosts |
-| `ghosts/` | ghost files kept in the repo |
+| `tools/ghost_pack.py` | pack and inspect ghost files |
+
 
 ## Limitations
 
