@@ -26,7 +26,7 @@ on:
         required: false
         type: string
       runner:
-        description: "Runner label (macOS arm64 capacity is scarce; macos-26 is a different pool)"
+        description: "macos-26 (default), macos-15, macos-15-intel, or a self-hosted label"
         required: false
         type: string
         default: ""
@@ -47,18 +47,19 @@ jobs:
   ipa:
     name: Build sm64coopdx.ipa
     # macos-14 was retired on 2026-11-02 and jobs pinned to it are killed with an
-    # error, so this is the oldest image that still exists. macos-15 is arm64 and
-    # ships Xcode 16.x with the iOS 18 SDKs; macos-26 only has Xcode 26, which is a
-    # bigger jump than this build needs.
+    # error. macos-26 (macOS 26.7, Xcode 26.6, iOS 26.0-26.5 SDKs) is the default
+    # because macos-15's arm64 pool kept cancelling jobs after 15 minutes with no
+    # runner assigned; macos-15 (Xcode 16.4, iOS 18.x SDKs) is the fallback to try
+    # when this pool misbehaves, since the two images come from different pools.
     # Runner choice, highest priority first:
     #   1. the 'runner' input on a manual run
     #   2. the repository variable IPA_RUNNER, e.g. 'sm64coopdx-ipa' once your own Mac
     #      is registered and online -- on a self-hosted Mac this stops depending on
     #      the scarce hosted macOS arm64 pool entirely
-    #   3. macos-15, the hosted default
+    #   3. macos-26, the hosted default
     # docs/ios_toolchain.md covers registering the runner and why hosted Mac jobs get
     # cancelled after 15 minutes when the pool is short.
-    runs-on: ${{ github.event.inputs.runner || vars.IPA_RUNNER || 'macos-15' }}
+    runs-on: ${{ github.event.inputs.runner || vars.IPA_RUNNER || 'macos-26' }}
     timeout-minutes: 180
 
     steps:
