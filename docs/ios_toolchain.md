@@ -122,7 +122,7 @@ Then point the workflow at it — nothing else to edit:
 gh variable set IPA_RUNNER --body "sm64coopdx-ipa"
 ```
 
-`runs-on` resolves `github.event.inputs.runner` → `vars.IPA_RUNNER` → `macos-15`,
+`runs-on` resolves `github.event.inputs.runner` → `vars.IPA_RUNNER` → `macos-26`,
 so deleting that variable sends builds back to GitHub's pool, and a manual run can
 override the label for a single build. A runner that is offline does not fail the
 job; it waits for that runner, so only set the variable while the Mac is up.
