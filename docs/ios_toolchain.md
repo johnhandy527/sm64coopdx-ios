@@ -90,6 +90,49 @@ The workflow also sets `concurrency: ipa-<ref>` with `cancel-in-progress: true`,
 a second push cancels its own predecessor instead of leaving two jobs competing for
 the same scarce runner.
 
+## Running the build on your own Mac
+
+A self-hosted runner removes the hosted-pool queue entirely: the job starts the
+moment a tag is pushed, because nothing is competing for GitHub's Macs.
+
+Register it against **this** repository (Settings → Actions → Runners → New
+self-hosted runner → macOS / ARM64) and use the commands and token that page
+shows. Give it one extra label so the workflow can name it explicitly:
+
+```sh
+./config.sh --url https://github.com/johnhandy527/sm64coopdx-ios \
+            --token <token from that page> \
+            --labels sm64coopdx-ipa \
+            --name mac-ipa --work _work
+
+./run.sh                      # foreground, or keep it alive across reboots:
+./svc.sh install && ./svc.sh start
+```
+
+The Mac needs what `./build_ios.sh preflight` checks for: Xcode with the iOS SDK
+(`xcode-select --install`, then Xcode from the App Store), and
+`brew install cmake pkg-config glew sdl2 gh`. `gh` in particular is preinstalled
+on GitHub's images but not on a plain macOS install, and the publishing steps need
+it. Budget ~20 GB of disk for the desktop build plus the iOS build.
+
+Then point the workflow at it — nothing else to edit:
+
+```sh
+gh variable set IPA_RUNNER --body "sm64coopdx-ipa"
+```
+
+`runs-on` resolves `github.event.inputs.runner` → `vars.IPA_RUNNER` → `macos-15`,
+so deleting that variable sends builds back to GitHub's pool, and a manual run can
+override the label for a single build. A runner that is offline does not fail the
+job; it waits for that runner, so only set the variable while the Mac is up.
+
+**Security.** This repository is public, and a self-hosted runner executes
+whatever the workflow it is handed says. Keep it repository-scoped rather than
+organization-wide, do not add it to an org runner group that allows public
+repositories, and prefer a dedicated machine over a daily driver. The only
+triggers here are a `v*` tag push and a manual dispatch, both of which require
+write access to the repository.
+
 ## The two routes that do work
 
 1. **A Mac.** `./build_ios.sh preflight` reports anything missing, then

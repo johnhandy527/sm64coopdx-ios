@@ -50,10 +50,15 @@ jobs:
     # error, so this is the oldest image that still exists. macos-15 is arm64 and
     # ships Xcode 16.x with the iOS 18 SDKs; macos-26 only has Xcode 26, which is a
     # bigger jump than this build needs.
-    # macos-15 by default; a dispatch can pass another label (e.g. macos-26) when
-    # this one cannot be allocated. See the 15-minute cancellation note in the
-    # README section of docs/ios_toolchain.md.
-    runs-on: ${{ github.event.inputs.runner || 'macos-15' }}
+    # Runner choice, highest priority first:
+    #   1. the 'runner' input on a manual run
+    #   2. the repository variable IPA_RUNNER, e.g. 'sm64coopdx-ipa' once your own Mac
+    #      is registered and online -- on a self-hosted Mac this stops depending on
+    #      the scarce hosted macOS arm64 pool entirely
+    #   3. macos-15, the hosted default
+    # docs/ios_toolchain.md covers registering the runner and why hosted Mac jobs get
+    # cancelled after 15 minutes when the pool is short.
+    runs-on: ${{ github.event.inputs.runner || vars.IPA_RUNNER || 'macos-15' }}
     timeout-minutes: 180
 
     steps:
@@ -111,6 +116,10 @@ jobs:
           # packages a desktop build does: glew (pkg-config --libs glew), sdl2
           # (sdl2-config) and pkg-config itself. CMake is preinstalled on the image.
           echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          command -v brew >/dev/null || {
+            echo "::error::Homebrew is required. On a self-hosted Mac install it first, then: brew install cmake pkg-config glew sdl2 gh"
+            exit 1
+          }
           brew install pkg-config glew sdl2
           cmake --version
 
@@ -186,6 +195,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          command -v gh >/dev/null || {
+            echo "::error::the gh CLI is required for publishing and was not found on this runner. Run 'brew install gh' on the self-hosted Mac, or re-run without IPA_RUNNER set to publish from a hosted runner."
+            exit 1
+          }
           gh release view ci-ipa >/dev/null 2>&1 \
             || gh release create ci-ipa --title "CI builds" --prerelease \
                  --notes "Latest sm64coopdx.ipa built by the Build iOS IPA workflow."
@@ -197,6 +210,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          command -v gh >/dev/null || {
+            echo "::error::the gh CLI is required for publishing and was not found on this runner. Run 'brew install gh' on the self-hosted Mac, or re-run without IPA_RUNNER set to publish from a hosted runner."
+            exit 1
+          }
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
           gh release upload "$GITHUB_REF_NAME" sm64coopdx.ipa --clobber
