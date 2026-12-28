@@ -1,0 +1,15 @@
+name: Probe upload-artifact v7
+on:
+  push:
+    tags:
+      - "probeua7-*"
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo control
+      - uses: actions/upload-artifact@v7
+        with:
+          name: probe
+          path: README.md
+
