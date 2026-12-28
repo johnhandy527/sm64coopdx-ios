@@ -24,6 +24,7 @@
 #include "pc/djui/djui_panel_pause.h"
 #include "pc/emulator/emu_ghost.h"
 #include "pc/emulator/emu_rollback.h"
+#include "pc/emulator/emu_timetrial.h"
 #include "rumble_init.h"
 #include <prevent_bss_reordering.h>
 #include "bettercamera.h"
@@ -629,6 +630,9 @@ void game_loop_one_iteration(void) {
     // time control: capture a ghost frame or drive the replayed ghost. Done
     // after the world update so the ghost is drawn with this frame's pose.
     emu_ghost_tick();
+
+    // time trial: timer, dev ghost pacing and the finish check
+    emu_time_trial_tick();
 
     // rollback: remember this frame's world and pad
     emu_rollback_frame_end();

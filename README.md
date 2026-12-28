@@ -17,6 +17,10 @@ for 3 minutes, then race the playback). On iOS open the pause menu and tap
 **Time Control**; on a keyboard or controller every action has a rebindable
 hotkey (F4-F12 by default). The time controls themselves are single player only.
 
+**Time trial** races you against a developer ghost, keeps your best time per
+course and can turn any run into the course ghost
+([docs/dev_ghosts.md](docs/dev_ghosts.md)).
+
 Networking has optional **rollback netcode**: the local world is rewound and
 re-simulated when a remote player's authoritative state lands, so interactions
 resolve where that player actually was. See

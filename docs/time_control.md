@@ -193,6 +193,12 @@ wings and shading do follow the recording.
 The recording is dropped if the level or area changes, because the recorded
 positions are only meaningful in the geometry they were taken in.
 
+## Time trial
+
+The panel can start a **time trial** with a developer ghost for the course, a
+timer, best times and per-frame pacing against the ghost. That has its own
+document: [dev_ghosts.md](dev_ghosts.md).
+
 ## Configuration keys (`sm64config.txt`)
 
 ```

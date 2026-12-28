@@ -16,6 +16,7 @@
 #include "pc/network/network_player.h"
 #include "pc/emulator/emu_state.h"
 #include "pc/emulator/emu_ghost.h"
+#include "pc/emulator/emu_timetrial.h"
 #include "pc/emulator/emu_time.h"
 
 // The rewind ring keeps one full state plus a chain of "undo" patches. Rewind
@@ -613,6 +614,13 @@ void emu_time_toggle_playback(void) {
 void emu_time_status(char *out, u32 outSize) {
     if (out == NULL || outSize == 0) { return; }
 
+    // a running time trial owns the indicator: it is the number the player is
+    // actually watching
+    emu_time_trial_status(out, outSize);
+    if (out[0] != '\0') { return; }
+
+    if (out == NULL || outSize == 0) { return; }
+
     if (sRewinding) {
         snprintf(out, outSize, DLANG(TIME, STATUS_REWINDING), (int)emu_time_rewind_available());
     } else if (sTimePaused) {
@@ -645,6 +653,7 @@ bool emu_time_on_key_down(s32 scancode) {
         if (scancode == (int)configKeyTimeRecord[i])  { emu_time_toggle_record(); return true; }
         if (scancode == (int)configKeyTimePlay[i])    { emu_time_toggle_playback(); return true; }
         if (scancode == (int)configKeyTimeRewind[i])  { emu_time_set_rewind_hold(true); return true; }
+        if (scancode == (int)configKeyTimeTrial[i])   { emu_time_trial_toggle(); return true; }
     }
     return false;
 }

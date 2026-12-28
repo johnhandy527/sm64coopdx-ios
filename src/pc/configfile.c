@@ -155,6 +155,7 @@ static const unsigned int defaultConfigKeyTimeSlow[MAX_BINDS]   = { 0x0041,     
 static const unsigned int defaultConfigKeyTimePause[MAX_BINDS]  = { 0x0043,     VK_INVALID, VK_INVALID };
 static const unsigned int defaultConfigKeyTimeStep[MAX_BINDS]   = { 0x0044,     VK_INVALID, VK_INVALID };
 static const unsigned int defaultConfigKeyTimeRecord[MAX_BINDS] = { 0x0045,     VK_INVALID, VK_INVALID };
+static const unsigned int defaultConfigKeyTimeTrial[MAX_BINDS]  = { 0x003C,     VK_INVALID, VK_INVALID };
 static const unsigned int defaultConfigKeyTimePlay[MAX_BINDS]   = { 0x003D,     VK_INVALID, VK_INVALID };
 
 #ifdef TOUCH_CONTROLS
@@ -202,6 +203,7 @@ unsigned int configKeyTimeSlow[MAX_BINDS]         = { 0x0041,     VK_INVALID, VK
 unsigned int configKeyTimePause[MAX_BINDS]        = { 0x0043,     VK_INVALID, VK_INVALID };
 unsigned int configKeyTimeStep[MAX_BINDS]         = { 0x0044,     VK_INVALID, VK_INVALID };
 unsigned int configKeyTimeRecord[MAX_BINDS]       = { 0x0045,     VK_INVALID, VK_INVALID };
+unsigned int configKeyTimeTrial[MAX_BINDS]        = { 0x003C,     VK_INVALID, VK_INVALID };
 unsigned int configKeyTimePlay[MAX_BINDS]         = { 0x003D,     VK_INVALID, VK_INVALID };
 
 // time control tuning
@@ -380,6 +382,7 @@ static const struct ConfigOption options[] = {
     {.name = "key_time_pause",                 .type = CONFIG_TYPE_BIND, .uintValue = configKeyTimePause},
     {.name = "key_time_step",                  .type = CONFIG_TYPE_BIND, .uintValue = configKeyTimeStep},
     {.name = "key_time_record",                .type = CONFIG_TYPE_BIND, .uintValue = configKeyTimeRecord},
+    {.name = "key_time_trial",                 .type = CONFIG_TYPE_BIND, .uintValue = configKeyTimeTrial},
     {.name = "key_time_play",                  .type = CONFIG_TYPE_BIND, .uintValue = configKeyTimePlay},
     {.name = "time_fast_forward_speed",        .type = CONFIG_TYPE_UINT, .uintValue = &configEmuFastForwardSpeed},
     {.name = "time_slow_speed",                .type = CONFIG_TYPE_UINT, .uintValue = &configEmuSlowSpeed},
@@ -1037,6 +1040,7 @@ void configfile_reset_keybinds(bool extra) {
         memcpy(configKeyTimePause, defaultConfigKeyTimePause, sizeof(configKeyTimePause));
         memcpy(configKeyTimeStep, defaultConfigKeyTimeStep, sizeof(configKeyTimeStep));
         memcpy(configKeyTimeRecord, defaultConfigKeyTimeRecord, sizeof(configKeyTimeRecord));
+        memcpy(configKeyTimeTrial, defaultConfigKeyTimeTrial, sizeof(configKeyTimeTrial));
         memcpy(configKeyTimePlay, defaultConfigKeyTimePlay, sizeof(configKeyTimePlay));
     }
 }

@@ -117,6 +117,7 @@ extern unsigned int configKeyTimeSlow[MAX_BINDS];
 extern unsigned int configKeyTimePause[MAX_BINDS];
 extern unsigned int configKeyTimeStep[MAX_BINDS];
 extern unsigned int configKeyTimeRecord[MAX_BINDS];
+extern unsigned int configKeyTimeTrial[MAX_BINDS];
 extern unsigned int configKeyTimePlay[MAX_BINDS];
 extern unsigned int configStickDeadzone;
 extern unsigned int configRumbleStrength;

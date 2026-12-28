@@ -7,6 +7,8 @@
 #include "pc/emulator/emu_state.h"
 #include "pc/emulator/emu_ghost.h"
 #include "pc/emulator/emu_rollback.h"
+#include "pc/emulator/emu_timetrial.h"
+#include "pc/emulator/emu_dev_ghosts.h"
 #include "pc/emulator/emu_time.h"
 #include "pc/djui/djui_panel_time_control.h"
 
@@ -116,6 +118,14 @@ static void djui_panel_time_control_play(UNUSED struct DjuiBase* caller) {
     emu_time_toggle_playback();
 }
 
+static void djui_panel_time_control_time_trial(UNUSED struct DjuiBase* caller) {
+    emu_time_trial_toggle();
+}
+
+static void djui_panel_time_control_save_dev_ghost(UNUSED struct DjuiBase* caller) {
+    emu_time_trial_save_dev_ghost();
+}
+
 static void djui_panel_time_control_settings_create(struct DjuiBase* caller);
 static void djui_panel_time_control_binds_create(struct DjuiBase* caller);
 
@@ -170,6 +180,32 @@ static void djui_panel_time_control_settings_create(struct DjuiBase* caller) {
         djui_text_set_alignment(text, DJUI_HALIGN_CENTER, DJUI_VALIGN_CENTER);
     }
 
+    {
+        const char *label = emu_time_trial_is_active() ? DLANG(TIME, TT_STOP) : DLANG(TIME, TT_START);
+        djui_button_create(body, label, DJUI_BUTTON_STYLE_NORMAL, djui_panel_time_control_time_trial);
+        djui_button_create(body, DLANG(TIME, TT_SAVE_DEV_GHOST), DJUI_BUTTON_STYLE_NORMAL, djui_panel_time_control_save_dev_ghost);
+
+        char buffer[160];
+        char bestText[16];
+        char devText[16];
+        u32 best = emu_time_trial_best_frames();
+        if (best != 0) { emu_time_trial_format(bestText, sizeof(bestText), best); }
+        else { snprintf(bestText, sizeof(bestText), "--"); }
+
+        if (emu_dev_ghost_available()) {
+            emu_time_trial_format(devText, sizeof(devText), emu_time_trial_dev_total_frames());
+            snprintf(buffer, sizeof(buffer), DLANG(TIME, TT_INFO_FORMAT), bestText, devText, emu_dev_ghost_source());
+        } else {
+            snprintf(buffer, sizeof(buffer), DLANG(TIME, TT_INFO_NO_GHOST_FORMAT), bestText);
+        }
+
+        struct DjuiText* text = djui_text_create(body, buffer);
+        djui_base_set_size_type(&text->base, DJUI_SVT_RELATIVE, DJUI_SVT_ABSOLUTE);
+        djui_base_set_size(&text->base, 1.0f, 32);
+        djui_base_set_color(&text->base, 200, 200, 200, 255);
+        djui_text_set_alignment(text, DJUI_HALIGN_CENTER, DJUI_VALIGN_CENTER);
+    }
+
     djui_button_create(body, DLANG(TIME, HOTKEYS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_time_control_binds_create);
     djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
 
@@ -197,6 +233,7 @@ static void djui_panel_time_control_binds_create(struct DjuiBase* caller) {
             djui_bind_create(&bindBody->base, DLANG(TIME, STEP),         configKeyTimeStep);
             djui_bind_create(&bindBody->base, DLANG(TIME, RECORD),       configKeyTimeRecord);
             djui_bind_create(&bindBody->base, DLANG(TIME, PLAY_RUN),     configKeyTimePlay);
+            djui_bind_create(&bindBody->base, DLANG(TIME, TT_START),     configKeyTimeTrial);
         }
         djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
     }
