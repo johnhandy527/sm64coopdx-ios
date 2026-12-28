@@ -62,6 +62,34 @@ clang + lld built locally. On 2 cores with 3 GB RAM that is a multi-hour compile
 framework check above, because the missing piece was never the compiler. It is
 not attempted here for that reason.
 
+## When the job is cancelled without ever starting
+
+GitHub-hosted macOS arm64 runners have been capacity constrained since November
+2026. The signature is unmistakable and is not a fault in this repository:
+
+- the job sits `queued` with no runner assigned (`runner_id: 0`, empty step list)
+- roughly **15 minutes later it is cancelled**, zero steps executed
+- the run shows `failure`, the job shows `cancelled`
+- annotations: *"The job was not acquired by Runner of type hosted even after
+  multiple attempts"* and *"Due to capacity constraints, jobs targeting macOS
+  arm64 runners may experience longer queue times"*
+
+`timeout-minutes` is not the cause and raising it does not help: a job waiting for
+a runner has not started, and GitHub cancels it regardless. Linux jobs in the same
+run start in seconds, which makes it look like the workflow when it is the pool.
+
+What helps, in order of effort:
+
+1. **Re-run the failed job** (the run page's "Re-run failed jobs", available for
+   30 days). Allocation is intermittent, so a retry often lands on a Mac.
+2. **Try the other image.** `macos-15` and `macos-26` are different pools; the
+   workflow's `run workflow` form has a `runner` input for exactly this.
+3. **A self-hosted Mac** if the gate has to be reliable.
+
+The workflow also sets `concurrency: ipa-<ref>` with `cancel-in-progress: true`, so
+a second push cancels its own predecessor instead of leaving two jobs competing for
+the same scarce runner.
+
 ## The two routes that do work
 
 1. **A Mac.** `./build_ios.sh preflight` reports anything missing, then

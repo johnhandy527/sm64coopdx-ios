@@ -25,9 +25,20 @@ on:
         description: "Version to stamp on the IPA (default: top apps.json entry)"
         required: false
         type: string
+      runner:
+        description: "Runner label (macOS arm64 capacity is scarce; macos-26 is a different pool)"
+        required: false
+        type: string
+        default: ""
   push:
     tags:
       - "v*"
+
+# one build at a time per ref: GitHub cancels queued macOS jobs it cannot place,
+# so a pile-up of runs only competes with itself for the same scarce runners
+concurrency:
+  group: ipa-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -39,7 +50,10 @@ jobs:
     # error, so this is the oldest image that still exists. macos-15 is arm64 and
     # ships Xcode 16.x with the iOS 18 SDKs; macos-26 only has Xcode 26, which is a
     # bigger jump than this build needs.
-    runs-on: macos-15
+    # macos-15 by default; a dispatch can pass another label (e.g. macos-26) when
+    # this one cannot be allocated. See the 15-minute cancellation note in the
+    # README section of docs/ios_toolchain.md.
+    runs-on: ${{ github.event.inputs.runner || 'macos-15' }}
     timeout-minutes: 180
 
     steps:
