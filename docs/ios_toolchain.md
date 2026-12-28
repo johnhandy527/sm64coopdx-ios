@@ -82,8 +82,9 @@ What helps, in order of effort:
 
 1. **Re-run the failed job** (the run page's "Re-run failed jobs", available for
    30 days). Allocation is intermittent, so a retry often lands on a Mac.
-2. **Try the other image.** `macos-15` and `macos-26` are different pools; the
-   workflow's `run workflow` form has a `runner` input for exactly this.
+2. **Try the other image.** `macos-26` (the default) and `macos-15` are different
+   pools, and the workflow's `run workflow` form has a `runner` input for exactly
+   this: `runner: macos-15` switches image for one build without an edit.
 3. **A self-hosted Mac** if the gate has to be reliable.
 
 The workflow also sets `concurrency: ipa-<ref>` with `cancel-in-progress: true`, so
@@ -138,15 +139,16 @@ write access to the repository.
 1. **A Mac.** `./build_ios.sh preflight` reports anything missing, then
    `./build_ios.sh all` produces `sm64coopdx.ipa` in the repository root and
    prints its byte size for the `"size"` field of `apps.json`.
-2. **The macOS CI job.** `.github/workflows/build-ios.yaml` runs on `macos-15`
+2. **The macOS CI job.** `.github/workflows/build-ios.yaml` runs on `macos-26`
    with the base ROM downloaded from the URL in the `BASEROM_US_Z64_URL` secret
    (secrets cap at 48 KB, so the ROM is pointed to rather than stored), uploads
    the IPA as a build artifact, and attaches it to the GitHub release when a
-   `v*` tag is pushed. That image (macOS 15.8, Xcode 16.4, iOS 18.x SDKs, CMake
-   4.4.3 preinstalled) gets `pkg-config`, `glew` and `sdl2` from Homebrew first,
-   because the asset generation step is a whole desktop build; macOS 15 itself is
-   supported until November 2027. It refuses to build if the tag disagrees with the top
-   entry of `apps.json`.
+   `v*` tag is pushed. That image (macOS 26.7, Xcode 26.6, iOS 26.0-26.5 SDKs,
+   CMake preinstalled) gets `pkg-config`, `glew` and `sdl2` from Homebrew first,
+   because the asset generation step is a whole desktop build. `macos-15` (Xcode
+   16.4, iOS 18.x SDKs) is the fallback when the macOS 26 pool cannot place a job;
+   the two images are separate pools. It refuses to build if the tag disagrees with
+   the top entry of `apps.json`.
 
 ```
 # host your own dump, then store only the pointer: secrets are capped at 48 KB
