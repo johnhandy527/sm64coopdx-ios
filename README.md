@@ -13,9 +13,14 @@ sm64coopdx is moddable via Lua, similar to Roblox and Garry's Mod's Lua APIs. To
 Emulator style time controls are built in, in the spirit of Blinx the Time
 Sweeper: **save states**, **load states**, **rewind**, **fast forward**, **slow
 motion**, **pause with frame step**, and **ghost recording** (record yourself
-for 3 minutes, then race the playback). On iOS open
-the pause menu and tap **Time Control**; on a keyboard or controller every action
-has a rebindable hotkey (F4-F12 by default). Single player only.
+for 3 minutes, then race the playback). On iOS open the pause menu and tap
+**Time Control**; on a keyboard or controller every action has a rebindable
+hotkey (F4-F12 by default). The time controls themselves are single player only.
+
+Networking has optional **rollback netcode**: the local world is rewound and
+re-simulated when a remote player's authoritative state lands, so interactions
+resolve where that player actually was. See
+[docs/rollback_netcode.md](docs/rollback_netcode.md).
 
 See [docs/time_control.md](docs/time_control.md) for the implementation and the
 limitations.

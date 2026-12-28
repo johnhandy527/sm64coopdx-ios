@@ -19,6 +19,7 @@
 #include "pc/lua/utils/smlua_level_utils.h"
 #include "pc/lua/smlua_hooks.h"
 #include "pc/dialog_table.h"
+#include "pc/emulator/emu_rollback.h"
 #include "dialog_ids.h"
 
 #if defined(VERSION_EU) || defined(VERSION_SH)
@@ -837,6 +838,9 @@ void create_next_audio_buffer(s16 *samples, u32 num_samples) {
 extern f32 *smlua_get_vec3f_for_play_sound(f32 *pos);
 
 void play_sound(s32 soundBits, f32 *pos) {
+    // rollback re-simulation replays frames that already made their noise
+    if (emu_rollback_is_simulating()) { return; }
+
     MUTEX_LOCK(gAudioThread);
 
     pos = smlua_get_vec3f_for_play_sound(pos);
@@ -850,6 +854,9 @@ void play_sound(s32 soundBits, f32 *pos) {
 }
 
 void play_sound_with_freq_scale(s32 soundBits, f32* pos, f32 freqScale) {
+    // rollback re-simulation replays frames that already made their noise
+    if (emu_rollback_is_simulating()) { return; }
+
     MUTEX_LOCK(gAudioThread);
 
     pos = smlua_get_vec3f_for_play_sound(pos);

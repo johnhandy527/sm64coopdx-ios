@@ -192,6 +192,8 @@ struct WarpNode *get_painting_warp_node(void);
 void initiate_painting_warp(s16 paintingIndex);
 /* |description|Triggers a warp (WARP_OP_*) for the level. Pass in `gMarioStates[0]` for `m`|descriptionEnd| */
 s16 level_trigger_warp(struct MarioState *m, s32 warpOp);
+/* |description|Runs one frame of the normal play mode: objects, HUD and camera. Used by rollback re-simulation|descriptionEnd| */
+s32 play_mode_normal(void);
 void level_set_transition(s16 length, void (*updateFunction)(s16 *));
 void set_play_mode(s16 playMode);
 /* |description|Special warps to arg (`SPECIAL_WARP_*`)|descriptionEnd| */

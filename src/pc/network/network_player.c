@@ -12,6 +12,7 @@
 #include "pc/lua/smlua_hooks.h"
 #include "pc/network/socket/socket.h"
 #include "lag_compensation.h"
+#include "pc/emulator/emu_rollback.h"
 #ifdef DISCORD_SDK
 #include "pc/discord/discord.h"
 #endif
@@ -48,6 +49,7 @@ void network_player_init(void) {
     gNetworkPlayers[0].overrideModelIndex = gNetworkPlayers[0].modelIndex;
     gNetworkPlayers[0].overridePalette = gNetworkPlayers[0].palette;
     lag_compensation_clear();
+    emu_rollback_clear();
 }
 
 void network_player_update_model(u8 localIndex) {

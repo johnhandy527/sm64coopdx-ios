@@ -6,6 +6,7 @@
 #include "pc/pc_main.h"
 #include "pc/emulator/emu_state.h"
 #include "pc/emulator/emu_ghost.h"
+#include "pc/emulator/emu_rollback.h"
 #include "pc/emulator/emu_time.h"
 #include "pc/djui/djui_panel_time_control.h"
 
@@ -21,12 +22,15 @@ static const u32 sSlowValues[]     = { 2, 3, 4, 8 };
 static const u32 sMemoryValues[]   = { 16, 32, 64, 128, 256, 512 };
 static const u32 sIntervalValues[] = { 1, 2, 3, 6, 12 };
 static const u32 sGhostLengthValues[] = { 30, 60, 120, 180, 300, 600 };
+static const u32 sRollbackDepthValues[] = { 1, 2, 3, 4, 6, 8 };
+static u32 sRollbackDepthChoice = 3;
 
 static char* sFFChoices[6]       = { "2x", "3x", "4x", "6x", "8x", "16x" };
 static char* sSlowChoices[4]     = { "1/2", "1/3", "1/4", "1/8" };
 static char* sMemoryChoices[6]   = { "16 MB", "32 MB", "64 MB", "128 MB", "256 MB", "512 MB" };
 static char* sIntervalChoices[5] = { "Every frame", "Every 2", "Every 3", "Every 6", "Every 12" };
 static char* sGhostLengthChoices[6] = { "30 s", "1 min", "2 min", "3 min", "5 min", "10 min" };
+static char* sRollbackDepthChoices[6] = { "1 frame", "2 frames", "3 frames", "4 frames", "6 frames", "8 frames" };
 static char* sSlotChoices[EMU_STATE_SLOT_COUNT] = { "Slot 1", "Slot 2", "Slot 3", "Slot 4", "Slot 5", "Slot 6", "Slot 7", "Slot 8" };
 
 static u32 find_choice(const u32 *values, u32 count, u32 value, u32 fallback) {
@@ -57,6 +61,12 @@ static void djui_panel_time_control_apply_memory(UNUSED struct DjuiBase* caller)
 static void djui_panel_time_control_apply_interval(UNUSED struct DjuiBase* caller) {
     if (sIntervalChoice < sizeof(sIntervalValues) / sizeof(sIntervalValues[0])) {
         configEmuRewindInterval = sIntervalValues[sIntervalChoice];
+    }
+}
+
+static void djui_panel_time_control_apply_rollback_depth(UNUSED struct DjuiBase* caller) {
+    if (sRollbackDepthChoice < sizeof(sRollbackDepthValues) / sizeof(sRollbackDepthValues[0])) {
+        configEmuRollbackFrames = sRollbackDepthValues[sRollbackDepthChoice];
     }
 }
 
@@ -132,6 +142,23 @@ static void djui_panel_time_control_settings_create(struct DjuiBase* caller) {
     djui_selectionbox_create(body, DLANG(TIME, GHOST_LENGTH), sGhostLengthChoices, 6, &sGhostLengthChoice, djui_panel_time_control_apply_ghost_length);
 
     djui_checkbox_create(body, DLANG(TIME, SHOW_INDICATOR), &configEmuShowIndicator, NULL);
+
+    djui_checkbox_create(body, DLANG(TIME, ROLLBACK_NETCODE), &configEmuRollback, NULL);
+    sRollbackDepthChoice = find_choice(sRollbackDepthValues, 6, configEmuRollbackFrames, 2);
+    djui_selectionbox_create(body, DLANG(TIME, ROLLBACK_DEPTH), sRollbackDepthChoices, 6, &sRollbackDepthChoice, djui_panel_time_control_apply_rollback_depth);
+
+    {
+        char buffer[128];
+        snprintf(buffer, sizeof(buffer), DLANG(TIME, ROLLBACK_STATS_FORMAT),
+                 (int)emu_rollback_correction_count(),
+                 (int)emu_rollback_resimulated_frames(),
+                 (int)emu_rollback_deepest_rollback());
+        struct DjuiText* text = djui_text_create(body, buffer);
+        djui_base_set_size_type(&text->base, DJUI_SVT_RELATIVE, DJUI_SVT_ABSOLUTE);
+        djui_base_set_size(&text->base, 1.0f, 32);
+        djui_base_set_color(&text->base, 200, 200, 200, 255);
+        djui_text_set_alignment(text, DJUI_HALIGN_CENTER, DJUI_VALIGN_CENTER);
+    }
 
     {
         char buffer[64];
@@ -244,6 +271,11 @@ void djui_time_display_render(void) {
 
     char status[96];
     emu_time_status(status, sizeof(status));
+
+    // no time control active but rollback is: show the rollback counters instead
+    if (status[0] == '\0') {
+        emu_rollback_status(status, sizeof(status));
+    }
 
     bool visible = (status[0] != '\0');
     djui_base_set_visible(&sTimeDisplay->base, visible);

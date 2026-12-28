@@ -98,12 +98,8 @@ static bool emu_state_can_capture_now(void) {
     return true;
 }
 
-u8 *emu_state_capture(u32 *outSize) {
-    if (!emu_state_can_capture_now()) { return NULL; }
-
+static void emu_state_write(u8 *blob) {
     u32 total = emu_state_get_size();
-    u8 *blob = malloc(total);
-    if (blob == NULL) { return NULL; }
 
     struct EmuStateHeader *header = (struct EmuStateHeader *)blob;
     memset(header, 0, sizeof(*header));
@@ -143,12 +139,31 @@ u8 *emu_state_capture(u32 *outSize) {
     emu_copy_out(&cursor, &misc, sizeof(misc));
 
     header->checksum = emu_state_checksum(blob + sizeof(*header), total - sizeof(*header));
+}
+
+u8 *emu_state_capture(u32 *outSize) {
+    if (!emu_state_can_capture_now()) { return NULL; }
+
+    u32 total = emu_state_get_size();
+    u8 *blob = malloc(total);
+    if (blob == NULL) { return NULL; }
+
+    emu_state_write(blob);
 
     if (outSize != NULL) { *outSize = total; }
     return blob;
 }
 
-enum EmuStateResult emu_state_apply(const u8 *blob, u32 size) {
+u32 emu_state_capture_into(u8 *buffer, u32 bufferSize) {
+    if (buffer == NULL) { return 0; }
+    if (bufferSize < emu_state_get_size()) { return 0; }
+    if (!emu_state_can_capture_now()) { return 0; }
+
+    emu_state_write(buffer);
+    return emu_state_get_size();
+}
+
+static enum EmuStateResult emu_state_restore(const u8 *blob, u32 size, bool verifyChecksum) {
     if (blob == NULL || size < sizeof(struct EmuStateHeader)) { return EMU_STATE_ERR_BAD_STATE; }
 
     const struct EmuStateHeader *header = (const struct EmuStateHeader *)blob;
@@ -157,8 +172,10 @@ enum EmuStateResult emu_state_apply(const u8 *blob, u32 size) {
     if (header->size != size)               { return EMU_STATE_ERR_BAD_STATE; }
     if (header->size != emu_state_get_size()) { return EMU_STATE_ERR_BAD_STATE; }
 
-    u32 expect = emu_state_checksum(blob + sizeof(*header), size - sizeof(*header));
-    if (expect != header->checksum) { return EMU_STATE_ERR_BAD_STATE; }
+    if (verifyChecksum) {
+        u32 expect = emu_state_checksum(blob + sizeof(*header), size - sizeof(*header));
+        if (expect != header->checksum) { return EMU_STATE_ERR_BAD_STATE; }
+    }
     if (!emu_state_in_game())       { return EMU_STATE_ERR_NOT_IN_GAME; }
 
     // Pointer bearing data only survives if we are in the same geometry
@@ -207,6 +224,14 @@ enum EmuStateResult emu_state_apply(const u8 *blob, u32 size) {
     skip_camera_interpolation();
 
     return EMU_STATE_OK;
+}
+
+enum EmuStateResult emu_state_apply(const u8 *blob, u32 size) {
+    return emu_state_restore(blob, size, true);
+}
+
+enum EmuStateResult emu_state_apply_fast(const u8 *blob, u32 size) {
+    return emu_state_restore(blob, size, false);
 }
 
 void emu_state_free(u8 *blob) {

@@ -45,8 +45,18 @@ bool emu_state_in_game(void);
 // Returns NULL when a state cannot be taken right now.
 u8 *emu_state_capture(u32 *outSize);
 
+// Captures into a caller owned buffer (no allocation, no checksum). Used by the
+// rollback ring, which takes one state per frame and must stay cheap.
+// Returns the number of bytes written, or 0 when a state cannot be taken.
+u32 emu_state_capture_into(u8 *buffer, u32 bufferSize);
+
 // Restores a blob. Refuses states taken in another level/area.
 enum EmuStateResult emu_state_apply(const u8 *blob, u32 size);
+
+// Same as emu_state_apply but skips the checksum pass, for states this process
+// captured itself. Still validates magic, version and size, and still refuses
+// states taken in another level/area.
+enum EmuStateResult emu_state_apply_fast(const u8 *blob, u32 size);
 
 void emu_state_free(u8 *blob);
 

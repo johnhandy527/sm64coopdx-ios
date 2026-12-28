@@ -16,6 +16,7 @@
 #include "pc/djui/djui.h"
 #include "pc/djui/djui_language.h"
 #include "pc/debuglog.h"
+#include "pc/emulator/emu_rollback.h"
 #include "src/game/hardcoded.h"
 
 #pragma pack(1)
@@ -421,6 +422,10 @@ void network_receive_player(struct Packet* p) {
         set_mario_action(&gMarioStates[0], ACT_JUMBO_STAR_CUTSCENE, 0);
     }
     m->marioObj->oActiveParticleFlags = oldData.rawData[0x16];
+
+    // rollback: this packet is authoritative for a frame we have already run,
+    // let the rollback ring decide whether to rewind and re-simulate it
+    emu_rollback_note_remote_state(np->localIndex);
 }
 
 void network_update_player(void) {

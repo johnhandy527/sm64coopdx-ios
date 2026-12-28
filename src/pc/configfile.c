@@ -210,6 +210,8 @@ unsigned int configEmuSlowSpeed                   = 3;
 unsigned int configEmuRewindMemoryMB              = 64;
 unsigned int configEmuRewindInterval              = 3;
 unsigned int configEmuGhostLength                 = 180; // 3 minutes
+bool         configEmuRollback                    = false; // off by default, see emu_rollback.h
+unsigned int configEmuRollbackFrames              = 3;
 bool         configEmuShowIndicator               = true;
 unsigned int configStickDeadzone                  = 16;
 unsigned int configRumbleStrength                 = 50;
@@ -384,6 +386,8 @@ static const struct ConfigOption options[] = {
     {.name = "time_rewind_memory_mb",          .type = CONFIG_TYPE_UINT, .uintValue = &configEmuRewindMemoryMB},
     {.name = "time_rewind_interval",           .type = CONFIG_TYPE_UINT, .uintValue = &configEmuRewindInterval},
     {.name = "time_ghost_length",              .type = CONFIG_TYPE_UINT, .uintValue = &configEmuGhostLength},
+    {.name = "net_rollback",                   .type = CONFIG_TYPE_BOOL, .boolValue = &configEmuRollback},
+    {.name = "net_rollback_frames",            .type = CONFIG_TYPE_UINT, .uintValue = &configEmuRollbackFrames},
     {.name = "time_show_indicator",            .type = CONFIG_TYPE_BOOL, .boolValue = &configEmuShowIndicator},
     {.name = "stick_deadzone",                 .type = CONFIG_TYPE_UINT, .uintValue = &configStickDeadzone},
     {.name = "rumble_strength",                .type = CONFIG_TYPE_UINT, .uintValue = &configRumbleStrength},
@@ -958,6 +962,8 @@ NEXT_OPTION:
     if (configEmuRewindInterval > 60) { configEmuRewindInterval = 60; }
     if (configEmuGhostLength < 1)   { configEmuGhostLength = 1; }
     if (configEmuGhostLength > 600) { configEmuGhostLength = 600; }
+    if (configEmuRollbackFrames < 1)   { configEmuRollbackFrames = 1; }
+    if (configEmuRollbackFrames > 8)   { configEmuRollbackFrames = 8; }
 
     gMasterVolume = (f32)configMasterVolume / 127.0f;
 
