@@ -1,0 +1,14 @@
+name: Smoke
+on:
+  push:
+    tags:
+      - "smoke-*"
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "linux ok"
+  mac:
+    runs-on: macos-15
+    steps:
+      - run: sw_vers && xcodebuild -version
