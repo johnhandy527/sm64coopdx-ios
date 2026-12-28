@@ -1,0 +1,311 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "types.h"
+#include "game/area.h"
+#include "game/camera.h"
+#include "game/display.h"
+#include "game/game_init.h"
+#include "game/level_update.h"
+#include "game/mario_misc.h"
+#include "game/object_list_processor.h"
+#include "game/rendering_graph_node.h"
+#include "engine/behavior_script.h"
+
+#include "pc/djui/djui.h"
+#include "pc/fs/fs.h"
+#include "pc/platform.h"
+#include "pc/emulator/emu_state.h"
+
+struct EmuStateHeader {
+    u32 magic;
+    u32 version;
+    u32 size;      // total blob size, including this header
+    u32 checksum;  // FNV-1a over everything after the header
+    s16 levelNum;
+    s16 areaIndex;
+    s16 actNum;
+    s16 courseNum;
+    s16 saveFileNum;
+    s16 playMode;
+    u16 numPlayers;
+    u16 objectCapacity;
+    u32 globalTimer;
+};
+
+// Everything that is not a big array lives here, in one struct, so adding a
+// counter later only touches one place.
+struct EmuStateMisc {
+    u16 rngSeed;
+    u16 areaUpdateCounter;
+    s16 ttcSpeedSetting;
+    s16 unused0;
+    u32 globalTimer;
+    u32 unused1;
+};
+
+// object pool is huge, do not put it on the stack
+static struct Object sObjectScratch[OBJECT_POOL_CAPACITY];
+
+static u32 emu_state_payload_size(void) {
+    u32 size = 0;
+    size += MAX_PLAYERS * sizeof(struct MarioState);
+    size += MAX_PLAYERS * sizeof(struct MarioBodyState);
+    size += MAX_PLAYERS * sizeof(struct PlayerCameraState);
+    size += sizeof(struct LakituState);
+    size += sizeof(struct Camera);
+    size += sizeof(struct HudDisplay);
+    size += OBJECT_POOL_CAPACITY * sizeof(struct Object);
+    size += sizeof(struct EmuStateMisc);
+    return size;
+}
+
+u32 emu_state_get_size(void) {
+    return sizeof(struct EmuStateHeader) + emu_state_payload_size();
+}
+
+static u32 emu_state_checksum(const u8 *data, u32 size) {
+    u32 hash = 2166136261u;
+    for (u32 i = 0; i < size; i++) {
+        hash ^= data[i];
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+static void emu_copy_out(u8 **cursor, const void *src, u32 size) {
+    memcpy(*cursor, src, size);
+    *cursor += size;
+}
+
+static void emu_copy_in(const u8 **cursor, void *dst, u32 size) {
+    memcpy(dst, *cursor, size);
+    *cursor += size;
+}
+
+bool emu_state_in_game(void) {
+    if (gDjuiInMainMenu) { return false; }
+    if (gCurrentArea == NULL) { return false; }
+    if (gMarioStates[0].marioObj == NULL) { return false; }
+    return true;
+}
+
+static bool emu_state_can_capture_now(void) {
+    if (!emu_state_in_game()) { return false; }
+    // Never snapshot a half built area, the pool is being rewritten
+    if (sCurrPlayMode != PLAY_MODE_NORMAL && sCurrPlayMode != PLAY_MODE_PAUSED) { return false; }
+    return true;
+}
+
+u8 *emu_state_capture(u32 *outSize) {
+    if (!emu_state_can_capture_now()) { return NULL; }
+
+    u32 total = emu_state_get_size();
+    u8 *blob = malloc(total);
+    if (blob == NULL) { return NULL; }
+
+    struct EmuStateHeader *header = (struct EmuStateHeader *)blob;
+    memset(header, 0, sizeof(*header));
+    header->magic          = EMU_STATE_MAGIC;
+    header->version        = EMU_STATE_VERSION;
+    header->size           = total;
+    header->levelNum       = gCurrLevelNum;
+    header->areaIndex      = gCurrAreaIndex;
+    header->actNum         = gCurrActNum;
+    header->courseNum      = gCurrCourseNum;
+    header->saveFileNum    = gCurrSaveFileNum;
+    header->playMode       = sCurrPlayMode;
+    header->numPlayers     = MAX_PLAYERS;
+    header->objectCapacity = OBJECT_POOL_CAPACITY;
+    header->globalTimer    = gGlobalTimer;
+
+    u8 *cursor = blob + sizeof(*header);
+    emu_copy_out(&cursor, gMarioStates,        MAX_PLAYERS * sizeof(struct MarioState));
+    emu_copy_out(&cursor, gBodyStates,         MAX_PLAYERS * sizeof(struct MarioBodyState));
+    emu_copy_out(&cursor, gPlayerCameraState,  MAX_PLAYERS * sizeof(struct PlayerCameraState));
+    emu_copy_out(&cursor, &gLakituState,       sizeof(struct LakituState));
+    if (gCamera != NULL) {
+        emu_copy_out(&cursor, gCamera,         sizeof(struct Camera));
+    } else {
+        memset(cursor, 0, sizeof(struct Camera));
+        cursor += sizeof(struct Camera);
+    }
+    emu_copy_out(&cursor, &gHudDisplay,        sizeof(struct HudDisplay));
+    emu_copy_out(&cursor, gObjectPool,         OBJECT_POOL_CAPACITY * sizeof(struct Object));
+
+    struct EmuStateMisc misc;
+    memset(&misc, 0, sizeof(misc));
+    misc.rngSeed           = random_get_seed();
+    misc.areaUpdateCounter = gAreaUpdateCounter;
+    misc.ttcSpeedSetting   = gTTCSpeedSetting;
+    misc.globalTimer       = gGlobalTimer;
+    emu_copy_out(&cursor, &misc, sizeof(misc));
+
+    header->checksum = emu_state_checksum(blob + sizeof(*header), total - sizeof(*header));
+
+    if (outSize != NULL) { *outSize = total; }
+    return blob;
+}
+
+enum EmuStateResult emu_state_apply(const u8 *blob, u32 size) {
+    if (blob == NULL || size < sizeof(struct EmuStateHeader)) { return EMU_STATE_ERR_BAD_STATE; }
+
+    const struct EmuStateHeader *header = (const struct EmuStateHeader *)blob;
+    if (header->magic != EMU_STATE_MAGIC)   { return EMU_STATE_ERR_BAD_STATE; }
+    if (header->version != EMU_STATE_VERSION) { return EMU_STATE_ERR_BAD_STATE; }
+    if (header->size != size)               { return EMU_STATE_ERR_BAD_STATE; }
+    if (header->size != emu_state_get_size()) { return EMU_STATE_ERR_BAD_STATE; }
+
+    u32 expect = emu_state_checksum(blob + sizeof(*header), size - sizeof(*header));
+    if (expect != header->checksum) { return EMU_STATE_ERR_BAD_STATE; }
+    if (!emu_state_in_game())       { return EMU_STATE_ERR_NOT_IN_GAME; }
+
+    // Pointer bearing data only survives if we are in the same geometry
+    if (header->levelNum != gCurrLevelNum || header->areaIndex != gCurrAreaIndex) {
+        return EMU_STATE_ERR_WRONG_PLACE;
+    }
+
+    gCurrActNum    = header->actNum;
+    gCurrCourseNum = header->courseNum;
+    gCurrSaveFileNum = header->saveFileNum;
+    gGlobalTimer   = header->globalTimer;
+
+    // Deserialize objects into scratch first so a truncated blob cannot leave
+    // the live pool half restored.
+    const u8 *cursor = blob + sizeof(*header);
+
+    emu_copy_in(&cursor, gMarioStates,       MAX_PLAYERS * sizeof(struct MarioState));
+    emu_copy_in(&cursor, gBodyStates,        MAX_PLAYERS * sizeof(struct MarioBodyState));
+    emu_copy_in(&cursor, gPlayerCameraState, MAX_PLAYERS * sizeof(struct PlayerCameraState));
+    emu_copy_in(&cursor, &gLakituState,      sizeof(struct LakituState));
+    if (gCamera != NULL) {
+        emu_copy_in(&cursor, gCamera,        sizeof(struct Camera));
+    } else {
+        cursor += sizeof(struct Camera);
+    }
+    emu_copy_in(&cursor, &gHudDisplay,       sizeof(struct HudDisplay));
+    emu_copy_in(&cursor, sObjectScratch,     OBJECT_POOL_CAPACITY * sizeof(struct Object));
+
+    struct EmuStateMisc misc;
+    emu_copy_in(&cursor, &misc, sizeof(misc));
+
+    // commit objects
+    memcpy(gObjectPool, sObjectScratch, sizeof(sObjectScratch));
+
+    random_set_seed(misc.rngSeed);
+    gAreaUpdateCounter = misc.areaUpdateCounter;
+    gTTCSpeedSetting   = misc.ttcSpeedSetting;
+
+    // Never restore a transient play mode, it can leave the game stuck in a
+    // transition that will never finish.
+    sCurrPlayMode = PLAY_MODE_NORMAL;
+
+    // Throw away render interpolation so the first frame after the jump does not
+    // slide every object in from its old position.
+    geo_clear_interp_data();
+    skip_camera_interpolation();
+
+    return EMU_STATE_OK;
+}
+
+void emu_state_free(u8 *blob) {
+    free(blob);
+}
+
+static void emu_state_dir(char *out, u32 outSize) {
+    snprintf(out, outSize, "%ssavestates", fs_get_write_path(""));
+}
+
+static const char *emu_state_slot_path(s32 slot) {
+    static char buf[SYS_MAX_PATH];
+    char dir[SYS_MAX_PATH];
+    emu_state_dir(dir, sizeof(dir));
+    snprintf(buf, sizeof(buf), "%s/slot%d.st", dir, (int)slot);
+    return buf;
+}
+
+bool emu_state_slot_exists(s32 slot) {
+    FILE *f = fopen(emu_state_slot_path(slot), "rb");
+    if (f == NULL) { return false; }
+    fclose(f);
+    return true;
+}
+
+void emu_state_delete_slot(s32 slot) {
+    remove(emu_state_slot_path(slot));
+}
+
+void emu_state_slot_name(s32 slot, char *out, u32 outSize) {
+    snprintf(out, outSize, "SLOT %d", (int)(slot + 1));
+}
+
+enum EmuStateResult emu_state_save_slot(s32 slot) {
+    if (slot < 0 || slot >= EMU_STATE_SLOT_COUNT) { return EMU_STATE_ERR_IO; }
+
+    u32 size = 0;
+    u8 *blob = emu_state_capture(&size);
+    if (blob == NULL) { return EMU_STATE_ERR_NOT_IN_GAME; }
+
+    char dir[SYS_MAX_PATH];
+    emu_state_dir(dir, sizeof(dir));
+    fs_sys_mkdir(dir);
+
+    FILE *f = fopen(emu_state_slot_path(slot), "wb");
+    if (f == NULL) {
+        emu_state_free(blob);
+        return EMU_STATE_ERR_IO;
+    }
+    size_t written = fwrite(blob, 1, size, f);
+    fclose(f);
+    emu_state_free(blob);
+
+    return (written == size) ? EMU_STATE_OK : EMU_STATE_ERR_IO;
+}
+
+enum EmuStateResult emu_state_load_slot(s32 slot) {
+    if (slot < 0 || slot >= EMU_STATE_SLOT_COUNT) { return EMU_STATE_ERR_IO; }
+
+    FILE *f = fopen(emu_state_slot_path(slot), "rb");
+    if (f == NULL) { return EMU_STATE_ERR_EMPTY_SLOT; }
+
+    fseek(f, 0, SEEK_END);
+    long length = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (length <= 0) {
+        fclose(f);
+        return EMU_STATE_ERR_BAD_STATE;
+    }
+
+    u8 *blob = malloc((size_t)length);
+    if (blob == NULL) {
+        fclose(f);
+        return EMU_STATE_ERR_IO;
+    }
+
+    size_t read = fread(blob, 1, (size_t)length, f);
+    fclose(f);
+
+    enum EmuStateResult result;
+    if (read != (size_t)length) {
+        result = EMU_STATE_ERR_IO;
+    } else {
+        result = emu_state_apply(blob, (u32)length);
+    }
+
+    emu_state_free(blob);
+    return result;
+}
+
+const char *emu_state_result_string(enum EmuStateResult result) {
+    switch (result) {
+        case EMU_STATE_OK:              return "OK";
+        case EMU_STATE_ERR_NOT_IN_GAME: return "NOT IN A LEVEL";
+        case EMU_STATE_ERR_BAD_STATE:   return "STATE IS CORRUPT";
+        case EMU_STATE_ERR_WRONG_PLACE: return "WRONG LEVEL OR AREA";
+        case EMU_STATE_ERR_EMPTY_SLOT:  return "SLOT IS EMPTY";
+        case EMU_STATE_ERR_IO:          return "FILE ERROR";
+        case EMU_STATE_ERR_BUSY:        return "BUSY";
+        default:                        return "UNKNOWN ERROR";
+    }
+}

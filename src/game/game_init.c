@@ -22,6 +22,7 @@
 #include "rng_position.h"
 #include "pc/djui/djui.h"
 #include "pc/djui/djui_panel_pause.h"
+#include "pc/emulator/emu_record.h"
 #include "rumble_init.h"
 #include <prevent_bss_reordering.h>
 #include "bettercamera.h"
@@ -461,11 +462,15 @@ void run_demo_inputs(void) {
 void read_controller_inputs(void) {
     // If any controllers are plugged in, update the
     // controller information.
+    OSContPad *pad = gInteractableOverridePad ? &gInteractablePad : &gControllerPads[0];
     if (gControllerBits) {
         osRecvMesg(&gSIEventMesgQueue, &D_80339BEC, OS_MESG_BLOCK);
-        osContGetReadData(gInteractableOverridePad ? &gInteractablePad : &gControllerPads[0]);
+        osContGetReadData(pad);
     }
     run_demo_inputs();
+
+    // time control: record or replay player 1's pad before the game reads it
+    emu_record_pad_hook(pad);
 
     for (s32 i = 0; i < 1; i++) {
         struct Controller *controller = &gControllers[i];

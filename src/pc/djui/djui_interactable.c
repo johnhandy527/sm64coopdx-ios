@@ -1,5 +1,6 @@
 #include <string.h>
 #include "djui.h"
+#include "pc/emulator/emu_time.h"
 #include "djui_panel.h"
 #include "djui_panel_pause.h"
 #include "djui_panel_modlist.h"
@@ -204,6 +205,11 @@ bool djui_interactable_on_key_down(int scancode) {
         return true;
     }
 
+    // time control hotkeys work on keyboard, gamepad and touch alike
+    if (!gDjuiChatBoxFocus && emu_time_on_key_down(scancode)) {
+        return true;
+    }
+
     if (!gDjuiChatBoxFocus) {
         for (int i = 0; i < MAX_BINDS; i++) {
             if (scancode == (int)configKeyConsole[i]) {
@@ -301,6 +307,9 @@ bool djui_interactable_on_key_down(int scancode) {
 }
 
 void djui_interactable_on_key_up(int scancode) {
+    if (!gDjuiChatBoxFocus && emu_time_on_key_up(scancode)) {
+        return;
+    }
 
     if (sPendingConsoleToggleScancode != -1 && scancode == sPendingConsoleToggleScancode) {
         if (!gDjuiChatBoxFocus) {

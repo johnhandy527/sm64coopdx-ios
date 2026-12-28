@@ -26,6 +26,11 @@ float random_float(void);
 /* |description|Returns either 1 or -1 with a pseudo 50:50 chance|descriptionEnd| */
 s32 random_sign(void);
 
+/* |description|Returns the current object random seed, used by save states and rewind|descriptionEnd| */
+u16 random_get_seed(void);
+/* |description|Forces the object random seed, used by save states and rewind|descriptionEnd| */
+void random_set_seed(u16 seed);
+
 void stub_behavior_script_2(void);
 
 void cur_obj_update(void);

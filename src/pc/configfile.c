@@ -147,6 +147,15 @@ static const unsigned int defaultConfigKeyConsole[MAX_BINDS]    = { 0x0029,     
 static const unsigned int defaultConfigKeyPrevPage[MAX_BINDS]   = { 0x0016,     VK_INVALID, VK_INVALID };
 static const unsigned int defaultConfigKeyNextPage[MAX_BINDS]   = { 0x0018,     VK_INVALID, VK_INVALID };
 static const unsigned int defaultConfigKeyDisconnect[MAX_BINDS] = { 0x0058,     VK_INVALID, VK_INVALID };
+static const unsigned int defaultConfigKeyTimeSave[MAX_BINDS]   = { 0x003E,     VK_INVALID, VK_INVALID };
+static const unsigned int defaultConfigKeyTimeLoad[MAX_BINDS]   = { 0x0042,     VK_INVALID, VK_INVALID };
+static const unsigned int defaultConfigKeyTimeRewind[MAX_BINDS] = { 0x003F,     VK_INVALID, VK_INVALID };
+static const unsigned int defaultConfigKeyTimeFF[MAX_BINDS]     = { 0x0040,     VK_INVALID, VK_INVALID };
+static const unsigned int defaultConfigKeyTimeSlow[MAX_BINDS]   = { 0x0041,     VK_INVALID, VK_INVALID };
+static const unsigned int defaultConfigKeyTimePause[MAX_BINDS]  = { 0x0043,     VK_INVALID, VK_INVALID };
+static const unsigned int defaultConfigKeyTimeStep[MAX_BINDS]   = { 0x0044,     VK_INVALID, VK_INVALID };
+static const unsigned int defaultConfigKeyTimeRecord[MAX_BINDS] = { 0x0045,     VK_INVALID, VK_INVALID };
+static const unsigned int defaultConfigKeyTimePlay[MAX_BINDS]   = { 0x003D,     VK_INVALID, VK_INVALID };
 
 #ifdef TOUCH_CONTROLS
 unsigned int configKeyA[MAX_BINDS]                = { 0x0026,     0x1000,     VK_INVALID };
@@ -185,6 +194,22 @@ unsigned int configKeyConsole[MAX_BINDS]          = { 0x0029,     0x003B,     VK
 unsigned int configKeyPrevPage[MAX_BINDS]         = { 0x0016,     VK_INVALID, VK_INVALID };
 unsigned int configKeyNextPage[MAX_BINDS]         = { 0x0018,     VK_INVALID, VK_INVALID };
 unsigned int configKeyDisconnect[MAX_BINDS]       = { 0x0058,     VK_INVALID, VK_INVALID };
+unsigned int configKeyTimeSave[MAX_BINDS]         = { 0x003E,     VK_INVALID, VK_INVALID };
+unsigned int configKeyTimeLoad[MAX_BINDS]         = { 0x0042,     VK_INVALID, VK_INVALID };
+unsigned int configKeyTimeRewind[MAX_BINDS]       = { 0x003F,     VK_INVALID, VK_INVALID };
+unsigned int configKeyTimeFF[MAX_BINDS]           = { 0x0040,     VK_INVALID, VK_INVALID };
+unsigned int configKeyTimeSlow[MAX_BINDS]         = { 0x0041,     VK_INVALID, VK_INVALID };
+unsigned int configKeyTimePause[MAX_BINDS]        = { 0x0043,     VK_INVALID, VK_INVALID };
+unsigned int configKeyTimeStep[MAX_BINDS]         = { 0x0044,     VK_INVALID, VK_INVALID };
+unsigned int configKeyTimeRecord[MAX_BINDS]       = { 0x0045,     VK_INVALID, VK_INVALID };
+unsigned int configKeyTimePlay[MAX_BINDS]         = { 0x003D,     VK_INVALID, VK_INVALID };
+
+// time control tuning
+unsigned int configEmuFastForwardSpeed            = 4;
+unsigned int configEmuSlowSpeed                   = 3;
+unsigned int configEmuRewindMemoryMB              = 64;
+unsigned int configEmuRewindInterval              = 3;
+bool         configEmuShowIndicator               = true;
 unsigned int configStickDeadzone                  = 16;
 unsigned int configRumbleStrength                 = 50;
 unsigned int configGamepadNumber                  = 0;
@@ -344,6 +369,20 @@ static const struct ConfigOption options[] = {
     {.name = "key_prev",                       .type = CONFIG_TYPE_BIND, .uintValue = configKeyPrevPage},
     {.name = "key_next",                       .type = CONFIG_TYPE_BIND, .uintValue = configKeyNextPage},
     {.name = "key_disconnect",                 .type = CONFIG_TYPE_BIND, .uintValue = configKeyDisconnect},
+    {.name = "key_time_save",                  .type = CONFIG_TYPE_BIND, .uintValue = configKeyTimeSave},
+    {.name = "key_time_load",                  .type = CONFIG_TYPE_BIND, .uintValue = configKeyTimeLoad},
+    {.name = "key_time_rewind",                .type = CONFIG_TYPE_BIND, .uintValue = configKeyTimeRewind},
+    {.name = "key_time_fast_forward",          .type = CONFIG_TYPE_BIND, .uintValue = configKeyTimeFF},
+    {.name = "key_time_slow",                  .type = CONFIG_TYPE_BIND, .uintValue = configKeyTimeSlow},
+    {.name = "key_time_pause",                 .type = CONFIG_TYPE_BIND, .uintValue = configKeyTimePause},
+    {.name = "key_time_step",                  .type = CONFIG_TYPE_BIND, .uintValue = configKeyTimeStep},
+    {.name = "key_time_record",                .type = CONFIG_TYPE_BIND, .uintValue = configKeyTimeRecord},
+    {.name = "key_time_play",                  .type = CONFIG_TYPE_BIND, .uintValue = configKeyTimePlay},
+    {.name = "time_fast_forward_speed",        .type = CONFIG_TYPE_UINT, .uintValue = &configEmuFastForwardSpeed},
+    {.name = "time_slow_speed",                .type = CONFIG_TYPE_UINT, .uintValue = &configEmuSlowSpeed},
+    {.name = "time_rewind_memory_mb",          .type = CONFIG_TYPE_UINT, .uintValue = &configEmuRewindMemoryMB},
+    {.name = "time_rewind_interval",           .type = CONFIG_TYPE_UINT, .uintValue = &configEmuRewindInterval},
+    {.name = "time_show_indicator",            .type = CONFIG_TYPE_BOOL, .boolValue = &configEmuShowIndicator},
     {.name = "stick_deadzone",                 .type = CONFIG_TYPE_UINT, .uintValue = &configStickDeadzone},
     {.name = "rumble_strength",                .type = CONFIG_TYPE_UINT, .uintValue = &configRumbleStrength},
     {.name = "gamepad_number",                 .type = CONFIG_TYPE_UINT, .uintValue = &configGamepadNumber},
@@ -907,6 +946,15 @@ NEXT_OPTION:
     if (configFrameLimit < 30)   { configFrameLimit = 30; }
     if (configFrameLimit > 3000) { configFrameLimit = 3000; }
 
+    if (configEmuFastForwardSpeed < 2)  { configEmuFastForwardSpeed = 2; }
+    if (configEmuFastForwardSpeed > 16) { configEmuFastForwardSpeed = 16; }
+    if (configEmuSlowSpeed < 2)  { configEmuSlowSpeed = 2; }
+    if (configEmuSlowSpeed > 16) { configEmuSlowSpeed = 16; }
+    if (configEmuRewindMemoryMB < 8)   { configEmuRewindMemoryMB = 8; }
+    if (configEmuRewindMemoryMB > 512) { configEmuRewindMemoryMB = 512; }
+    if (configEmuRewindInterval < 1)  { configEmuRewindInterval = 1; }
+    if (configEmuRewindInterval > 60) { configEmuRewindInterval = 60; }
+
     gMasterVolume = (f32)configMasterVolume / 127.0f;
 
     if (configPlayerModel >= CT_MAX) { configPlayerModel = 0; }
@@ -971,6 +1019,15 @@ void configfile_reset_keybinds(bool extra) {
         memcpy(configKeyPrevPage, defaultConfigKeyPrevPage, sizeof(configKeyPrevPage));
         memcpy(configKeyNextPage, defaultConfigKeyNextPage, sizeof(configKeyNextPage));
         memcpy(configKeyDisconnect, defaultConfigKeyDisconnect, sizeof(configKeyDisconnect));
+        memcpy(configKeyTimeSave, defaultConfigKeyTimeSave, sizeof(configKeyTimeSave));
+        memcpy(configKeyTimeLoad, defaultConfigKeyTimeLoad, sizeof(configKeyTimeLoad));
+        memcpy(configKeyTimeRewind, defaultConfigKeyTimeRewind, sizeof(configKeyTimeRewind));
+        memcpy(configKeyTimeFF, defaultConfigKeyTimeFF, sizeof(configKeyTimeFF));
+        memcpy(configKeyTimeSlow, defaultConfigKeyTimeSlow, sizeof(configKeyTimeSlow));
+        memcpy(configKeyTimePause, defaultConfigKeyTimePause, sizeof(configKeyTimePause));
+        memcpy(configKeyTimeStep, defaultConfigKeyTimeStep, sizeof(configKeyTimeStep));
+        memcpy(configKeyTimeRecord, defaultConfigKeyTimeRecord, sizeof(configKeyTimeRecord));
+        memcpy(configKeyTimePlay, defaultConfigKeyTimePlay, sizeof(configKeyTimePlay));
     }
 }
 

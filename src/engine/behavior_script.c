@@ -45,6 +45,14 @@ UNUSED static void goto_behavior_unused(const BehaviorScript *bhvAddr) {
     gCurrentObject->bhvStackIndex = 0;
 }
 
+u16 random_get_seed(void) {
+    return gRandomSeed16;
+}
+
+void random_set_seed(u16 seed) {
+    gRandomSeed16 = seed;
+}
+
 // Generate a pseudorandom integer from 0 to 65535 from the random seed, and update the seed.
 u16 random_u16(void) {
     u16 savedSeed = gRandomSeed16;

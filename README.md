@@ -8,6 +8,17 @@ sm64coopdx itself is maintained by the Coop Deluxe Team, continuing sm64ex-coop 
 
 sm64coopdx is moddable via Lua, similar to Roblox and Garry's Mod's Lua APIs. To get started, click [here](docs/lua/lua.md) to see the Lua documentation. If you want to contribute to the repo, you can view the C documentation [here](docs/c/c.md).
 
+## Time control
+
+Emulator style time controls are built in, in the spirit of Blinx the Time
+Sweeper: **save states**, **load states**, **rewind**, **fast forward**, **slow
+motion**, **pause with frame step**, and **input recording / replay**. On iOS open
+the pause menu and tap **Time Control**; on a keyboard or controller every action
+has a rebindable hotkey (F4-F12 by default). Single player only.
+
+See [docs/time_control.md](docs/time_control.md) for the implementation and the
+limitations.
+
 ## Community
 
 The official sm64coopdx Discord server open to the public [here](https://discord.gg/TJVKHS4).
