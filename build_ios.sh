@@ -7,6 +7,11 @@ set -e
 BUILD_DIR="build-ios"
 CONFIG="Release"
 IPA_NAME="sm64coopdx.ipa"
+# SDL2 is not vendored (lib/SDL2-source is gitignored); CMake add_subdirectory()s it,
+# so a fresh checkout has to fetch it before configuring. Both patches in patches/
+# apply cleanly to every 2.32.x release; pin the newest.
+SDL2_TAG="${SDL2_TAG:-release-2.32.10}"
+SDL2_SRC="lib/SDL2-source"
 
 # CFBundleShortVersionString for the IPA, resolved in priority order:
 #   1. APP_VERSION env var, if set   (e.g. APP_VERSION=1.2.3 ./build_ios.sh)
@@ -61,6 +66,28 @@ preflight() {
     else
         echo "missing:   iOS SDK — install Xcode from the App Store"
         FAILED=1
+    fi
+
+    # The asset step is a full desktop build, so its macOS dependencies are part of
+    # building an IPA. Missing glew/sdl2 here used to surface 20 minutes into make.
+    require pkg-config "brew install pkg-config"
+    if command -v sdl2-config &> /dev/null; then
+        echo "found:     sdl2 ($(sdl2-config --version 2>/dev/null))"
+    else
+        echo "missing:   sdl2 — brew install sdl2"
+        FAILED=1
+    fi
+    if command -v pkg-config &> /dev/null && pkg-config --exists glew 2>/dev/null; then
+        echo "found:     glew ($(pkg-config --modversion glew 2>/dev/null))"
+    else
+        echo "missing:   glew — brew install glew"
+        FAILED=1
+    fi
+
+    if [ -d "$SDL2_SRC" ]; then
+        echo "found:     $SDL2_SRC"
+    else
+        echo "fetch:     $SDL2_SRC is missing, the build will clone $SDL2_TAG"
     fi
 
     if [ -f "baserom.us.z64" ]; then
@@ -130,7 +157,18 @@ desktop() {
 }
 
 # ---- Generate Xcode project ----
+ensure_sdl2_source() {
+    if [ -d "$SDL2_SRC/src" ]; then
+        echo "==> SDL2 source already present at $SDL2_SRC"
+        return
+    fi
+    echo "==> Fetching SDL2 $SDL2_TAG into $SDL2_SRC..."
+    rm -rf "$SDL2_SRC"
+    git clone --depth 1 --branch "$SDL2_TAG" https://github.com/libsdl-org/SDL "$SDL2_SRC"
+}
+
 generate() {
+    ensure_sdl2_source
     echo "==> Generating Xcode project (version $APP_VERSION)..."
     cmake -B "$BUILD_DIR" -G Xcode \
         -DCMAKE_SYSTEM_NAME=iOS \

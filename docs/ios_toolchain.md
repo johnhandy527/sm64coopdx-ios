@@ -70,7 +70,10 @@ not attempted here for that reason.
 2. **The macOS CI job.** `.github/workflows/build-ios.yaml` runs on `macos-15`
    with the base ROM supplied through the `BASEROM_US_Z64_B64` secret, uploads
    the IPA as a build artifact, and attaches it to the GitHub release when a
-   `v*` tag is pushed. It refuses to build if the tag disagrees with the top
+   `v*` tag is pushed. That image (macOS 15.8, Xcode 16.4, iOS 18.x SDKs, CMake
+   4.4.3 preinstalled) gets `pkg-config`, `glew` and `sdl2` from Homebrew first,
+   because the asset generation step is a whole desktop build; macOS 15 itself is
+   supported until November 2027. It refuses to build if the tag disagrees with the top
    entry of `apps.json`.
 
 ```

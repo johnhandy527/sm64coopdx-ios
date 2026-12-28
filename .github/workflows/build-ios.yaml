@@ -70,8 +70,14 @@ jobs:
           echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version) at $(xcrun --sdk iphoneos --show-sdk-path)"
           xcodebuild -showsdks | sed -n '/iOS/,/^$/p'
 
-      - name: Install CMake
-        run: command -v cmake >/dev/null || brew install cmake
+      - name: Install build dependencies
+        run: |
+          # The asset step is a full desktop build, so it needs the same Homebrew
+          # packages a desktop build does: glew (pkg-config --libs glew), sdl2
+          # (sdl2-config) and pkg-config itself. CMake is preinstalled on the image.
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          brew install pkg-config glew sdl2
+          cmake --version
 
       - name: Provide the base ROM
         env:
@@ -90,6 +96,9 @@ jobs:
             echo "::error::baserom.us.z64 should be exactly 8388608 bytes (8 MiB). Check the secret."
             exit 1
           fi
+
+      - name: Check prerequisites
+        run: ./build_ios.sh preflight
 
       - name: Build assets, iOS app and IPA
         run: ./build_ios.sh all
