@@ -37,6 +37,9 @@ version in `apps.json`** and stamps it onto `CFBundleShortVersionString` and
 `CFBundleVersion`, so the bundle, the AltStore/SideStore source feed and the
 release tag cannot drift apart.
 
+0. Check the machine can build: `./build_ios.sh preflight` lists every missing
+   prerequisite in one pass (Xcode, the iOS SDK, CMake, the base ROM) and the
+   version it would stamp.
 1. Add a version entry to the top of `apps.json` (version, date, `downloadURL`
    pointing at the release tag, description). Its `version` is what gets built.
 2. Build it, either locally or in CI:

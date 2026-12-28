@@ -17,32 +17,75 @@ APP_VERSION="${APP_VERSION:-$(python3 -c "import json;print(json.load(open('apps
 [ -z "$APP_VERSION" ] && APP_VERSION="1.0"
 
 # ---- Prerequisites check ----
+# Reports everything that is missing in one pass instead of dying on the first
+# missing tool, because the usual failure is "this is not a Mac" and a one line
+# error hides the other four things that are also absent.
+preflight() {
+    echo "== Preflight =="
+    echo "host:      $(uname -s) $(uname -m)"
+    echo "version:   $APP_VERSION (from apps.json)"
+    echo "output:    $IPA_NAME"
+    echo
+
+    if [ "$(uname -s)" != "Darwin" ]; then
+        echo "note: this script needs macOS. The IPA cannot be produced on $(uname -s):"
+        echo "      iOS apps are built against Apple's SDK with Apple's toolchain, and"
+        echo "      that SDK only ships with Xcode. Use a Mac, or push a v* tag and let"
+        echo "      .github/workflows/build-ios.yaml build it on a macOS runner."
+        echo
+    fi
+
+    FAILED=0
+    require() {
+        local name="$1" hint="$2"
+        if [ -z "$(command -v "$name" 2>/dev/null)" ]; then
+            echo "missing:   $name — $hint"
+            FAILED=1
+        else
+            echo "found:     $name"
+        fi
+    }
+
+    require cmake "brew install cmake"
+    require make "install the Xcode command line tools: xcode-select --install"
+    require python3 "needed to read the version out of apps.json"
+    require xcrun "install Xcode from the App Store"
+
+    if command -v xcrun &> /dev/null; then
+        if xcrun --sdk iphoneos --show-sdk-path &> /dev/null; then
+            echo "found:     iOS SDK ($(xcrun --sdk iphoneos --show-sdk-path))"
+        else
+            echo "missing:   iOS SDK — install Xcode and run xcodebuild -downloadPlatform iOS"
+            FAILED=1
+        fi
+    else
+        echo "missing:   iOS SDK — install Xcode from the App Store"
+        FAILED=1
+    fi
+
+    if [ -f "baserom.us.z64" ]; then
+        local romsize
+        romsize=$(wc -c < "baserom.us.z64" | tr -d ' ')
+        echo "found:     baserom.us.z64 ($romsize bytes)"
+        if [ "$romsize" != "8388608" ]; then
+            echo "warning:   baserom.us.z64 should be 8388608 bytes; this is not the US ROM"
+        fi
+    else
+        echo "missing:   baserom.us.z64 — place your US base ROM in the repo root"
+        FAILED=1
+    fi
+
+    echo
+    if [ "$FAILED" -ne 0 ]; then
+        echo "==> Preflight failed. Fix the items above before building."
+        return 1
+    fi
+    echo "==> Preflight passed, this machine can build $IPA_NAME."
+    return 0
+}
+
 check_prerequisites() {
-    if ! command -v cmake &> /dev/null; then
-        echo "Error: cmake not found. Install with: brew install cmake"
-        exit 1
-    fi
-
-    if ! command -v xcrun &> /dev/null; then
-        echo "Error: Xcode command line tools not found. Install with: xcode-select --install"
-        exit 1
-    fi
-
-    if ! xcrun --sdk iphoneos --show-sdk-path &> /dev/null; then
-        echo "Error: iOS SDK not found. Install Xcode from the App Store."
-        exit 1
-    fi
-
-    if ! command -v make &> /dev/null; then
-        echo "Error: make not found."
-        exit 1
-    fi
-
-    if [ ! -f "baserom.us.z64" ]; then
-        echo "Error: baserom.us.z64 not found in repo root."
-        echo "Place your base ROM as baserom.us.z64 before building."
-        exit 1
-    fi
+    preflight || exit 1
 }
 
 # ---- Desktop build (generates assets) ----
@@ -159,6 +202,7 @@ usage() {
     echo "  ipa         Package .app into .ipa for sideloading"
     echo "  desktop     Build native desktop (macOS) .app bundle at build/us_pc/sm64coopdx.app"
     echo "  all         Full pipeline: build assets + clean + build iOS + package IPA"
+    echo "  preflight   Report missing prerequisites without building anything"
     echo ""
     echo "Prerequisites:"
     echo "  - macOS with Xcode and iOS SDK installed"
@@ -173,5 +217,6 @@ case "${1:-}" in
     ipa)            ipa ;;
     desktop)        check_prerequisites; desktop ;;
     all)            all ;;
+    preflight)      preflight ;;
     *)              all ;;
 esac
