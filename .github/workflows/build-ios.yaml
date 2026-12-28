@@ -29,7 +29,11 @@ on:
 jobs:
   ipa:
     name: Build sm64coopdx.ipa
-    runs-on: macos-14
+    # macos-14 was retired on 2026-11-02 and jobs pinned to it are killed with an
+    # error, so this is the oldest image that still exists. macos-15 is arm64 and
+    # ships Xcode 16.x with the iOS 18 SDKs; macos-26 only has Xcode 26, which is a
+    # bigger jump than this build needs.
+    runs-on: macos-15
     timeout-minutes: 180
 
     steps:
@@ -58,6 +62,13 @@ jobs:
             exit 1
           fi
           echo "tag $GITHUB_REF_NAME matches apps.json ($APPS_JSON_VERSION)"
+
+      - name: Show the toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version) at $(xcrun --sdk iphoneos --show-sdk-path)"
+          xcodebuild -showsdks | sed -n '/iOS/,/^$/p'
 
       - name: Install CMake
         run: command -v cmake >/dev/null || brew install cmake

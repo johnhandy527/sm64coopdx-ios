@@ -67,7 +67,7 @@ not attempted here for that reason.
 1. **A Mac.** `./build_ios.sh preflight` reports anything missing, then
    `./build_ios.sh all` produces `sm64coopdx.ipa` in the repository root and
    prints its byte size for the `"size"` field of `apps.json`.
-2. **The macOS CI job.** `.github/workflows/build-ios.yaml` runs on `macos-14`
+2. **The macOS CI job.** `.github/workflows/build-ios.yaml` runs on `macos-15`
    with the base ROM supplied through the `BASEROM_US_Z64_B64` secret, uploads
    the IPA as a build artifact, and attaches it to the GitHub release when a
    `v*` tag is pushed. It refuses to build if the tag disagrees with the top
