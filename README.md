@@ -17,6 +17,9 @@ for 3 minutes, then race the playback). On iOS open the pause menu and tap
 **Time Control**; on a keyboard or controller every action has a rebindable
 hotkey (F4-F12 by default). The time controls themselves are single player only.
 
+A **100% save file** is one tap away in the pause menu (120 stars, every door
+open, every cap) — see [docs/perfect_save.md](docs/perfect_save.md).
+
 **Time trial** races you against a developer ghost, keeps your best time per
 course and can turn any run into the course ghost
 ([docs/dev_ghosts.md](docs/dev_ghosts.md)).
