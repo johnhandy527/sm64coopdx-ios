@@ -105,6 +105,7 @@ extern unsigned int configEmuFastForwardSpeed;
 extern unsigned int configEmuSlowSpeed;
 extern unsigned int configEmuRewindMemoryMB;
 extern unsigned int configEmuRewindInterval;
+extern unsigned int configEmuGhostLength;
 extern bool         configEmuShowIndicator;
 extern unsigned int configKeyTimeSave[MAX_BINDS];
 extern unsigned int configKeyTimeLoad[MAX_BINDS];

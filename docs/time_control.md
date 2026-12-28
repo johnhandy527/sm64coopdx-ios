@@ -16,7 +16,7 @@ eventually disconnect) everyone. The actions refuse and show
 | --- | --- |
 | `src/pc/emulator/emu_state.c` | captures and restores a full game state, plus slot files |
 | `src/pc/emulator/emu_time.c` | pause / fast forward / slow / frame step / rewind ring |
-| `src/pc/emulator/emu_record.c` | input recording and replay |
+| `src/pc/emulator/emu_ghost.c` | ghost recording and ghost replay |
 | `src/pc/djui/djui_panel_time_control.c` | menu panel, settings, hotkey bindings, HUD indicator |
 
 ## How to use it on iOS
@@ -37,16 +37,16 @@ The panel gives you one button per action:
 | Slow Motion | runs one game iteration every 1/2 - 1/8 ticks |
 | Pause Time | freezes the world; input, menus and rendering stay alive |
 | Step One Frame | freezes the world and advances exactly one frame |
-| Record Run | starts / stops input recording |
-| Play Recording | restores the recorded start state and replays the input |
-| Settings | slot, speeds, rewind budget, snapshot rate, HUD indicator, hotkeys |
+| Record Ghost | records you for a few seconds, then plays it back as a ghost |
+| Ghost On / Off | shows or hides the ghost |
+| Settings | slot, speeds, rewind budget, snapshot rate, ghost length, HUD indicator, hotkeys |
 
 `Settings -> Hotkeys` lets you bind each action to a keyboard key or a controller
 button (any button that the gamepad backend reports, including L3/R3 and the
 extra buttons).
 
 While a time control is active a small indicator appears under the FPS counter:
-`PAUSED`, `FF x4`, `SLOW 1/3`, `REWIND 42`, `REC 813`, `PLAY 12/400`.
+`PAUSED`, `FF x4`, `SLOW 1/3`, `REWIND 42`, `REC 120/300`, `GHOST 45/300`.
 It can be turned off with `Settings -> Show Time Indicator`.
 
 ## Default hotkeys
@@ -138,27 +138,57 @@ phone. The settings panel shows the resulting history length.
 When the level or area changes, or when the state cannot be applied any more, the
 history is dropped instead of being applied to the wrong geometry.
 
-## Record / replay
+## Record / ghost
 
-`Record Run` stores player 1's pad (buttons plus both sticks) once per game
-iteration, along with the save state the run started from, in
-`<user path>/recordings/last.rec`:
+`Record Ghost` records the local Mario for `time_ghost_length` seconds (default
+10 s, 30 frames per second) and then immediately plays that recording back as a
+translucent ghost standing in the level. The ghost loops, so you can race the
+route you just took. Pressing `Record Ghost` again throws the old recording away
+and starts a new one; `Ghost On / Off` shows or hides the existing ghost.
+
+### What a frame holds
 
 ```
-struct EmuRecordHeader { u32 magic; u32 version; u32 frameCount; u32 stateSize;
-                         s16 levelNum; s16 areaIndex; u32 reserved; }
-<stateSize bytes of save state>
-struct EmuRecordFrame[frameCount] { u16 button; s8 stickX, stickY, extX, extY; }
+struct EmuGhostFrame {
+    Vec3f pos; Vec3s angle; Vec3f scale;   // Mario's object node transform
+    struct AnimInfo animInfo;              // animation id, frame, accelerator
+    struct MarioBodyState body;            // cap, eyes, hands, wings, shading
+    u32 action; u32 flags; u32 cap;
+    s16 capTimer; s16 invincTimer;
+};
 ```
 
-Playback restores the embedded state and then overrides the pad inside
-`read_controller_inputs()`, after the real backends have filled it. That means a
-replay works for keyboard, controller and touch alike, and rewinding is not
-required for it to start from the right situation.
+Frames are captured once per game iteration, right after the world update, so a
+frame always matches what was just drawn.
 
-Replay is a faithful input replay rather than a guaranteed frame perfect
-TAS: float and RNG behaviour is identical only if the state it starts from is
-identical, which is what the embedded state is for.
+### How the ghost is drawn
+
+The ghost is a normal object holding `bhvStaticObject` (a behavior that does
+nothing but sync position) whose `header.gfx.sharedChild` is set to Mario's own
+geo graph. That is the same trick the castle mirror room uses: a second
+`GraphNodeObject` sharing the first one's geometry, drawn with a different
+transform:
+
+* the node's `animInfo` comes from the recording, so the limbs, jump poses and
+  walk cycles are the recorded ones;
+* `geo_get_body_state()` and `geo_get_mario_state()` in `mario_misc.c` are
+  redirected to the ghost's own body/mario state while the ghost is being drawn,
+  which is what drives the cap, eyes, hands, wings, punch scaling and shading;
+* `modelState` is forced to `0x100 | 0x98`, which puts the model on the
+  transparent layer at ~60% alpha, so the ghost reads as a ghost and never looks
+  like a real player.
+
+The ghost is a real object, so it is part of a save state and shows up correctly
+after a load state or a rewind. It has no hitbox, no collision, no interactions
+and no network sync.
+
+Known cosmetic gaps: the torso/head tilt nodes and the player colour node look up
+the body state by player index rather than through the accessor, so those two
+details follow the live player instead of the recording. The cap, eyes, hands,
+wings and shading do follow the recording.
+
+The recording is dropped if the level or area changes, because the recorded
+positions are only meaningful in the geometry they were taken in.
 
 ## Configuration keys (`sm64config.txt`)
 
@@ -169,6 +199,7 @@ time_fast_forward_speed   2..16   (game iterations per tick)
 time_slow_speed           2..16   (1/N game speed)
 time_rewind_memory_mb     8..512  (rewind ring budget)
 time_rewind_interval      1..60   (game frames between snapshots)
+time_ghost_length         1..60   (seconds of ghost to record)
 time_show_indicator       true/false
 ```
 
@@ -181,3 +212,5 @@ time_show_indicator       true/false
   they restore correctly. A `Camera` living in a heap allocated area would not.
 * Multiplayer support would need the state exchange to happen through the network
   layer rather than locally.
+* The ghost recording lives in RAM only. Writing it to disk (and sharing ghost
+  files) would be the natural next step.

@@ -15,7 +15,7 @@
 #include "pc/djui/djui_hud_utils.h"
 #include "pc/network/network_player.h"
 #include "pc/emulator/emu_state.h"
-#include "pc/emulator/emu_record.h"
+#include "pc/emulator/emu_ghost.h"
 #include "pc/emulator/emu_time.h"
 
 // The rewind ring keeps one full state plus a chain of "undo" patches. Rewind
@@ -572,31 +572,34 @@ void emu_time_loadstate(void) {
 }
 
 void emu_time_toggle_record(void) {
-    if (emu_record_is_playing()) { emu_record_playback_stop(); }
-    if (emu_record_is_recording()) {
-        u32 frames = emu_record_frame_count();
-        emu_record_stop();
+    if (emu_ghost_is_recording()) {
+        emu_ghost_stop_recording();
         char message[128];
-        snprintf(message, sizeof(message), DLANG(TIME, RECORD_SAVED_FORMAT), (int)frames);
+        snprintf(message, sizeof(message), DLANG(TIME, RECORD_SAVED_FORMAT), (int)emu_ghost_frame_count());
         emu_time_popup(message);
         return;
     }
-    if (emu_record_start()) {
-        emu_time_popup(DLANG(TIME, RECORD_STARTED));
+
+    if (emu_ghost_start_recording()) {
+        char message[128];
+        snprintf(message, sizeof(message), DLANG(TIME, RECORD_STARTED_FORMAT), (int)(emu_ghost_record_total() / 30));
+        emu_time_popup(message);
     } else {
         emu_time_popup(DLANG(TIME, RECORD_FAILED));
     }
 }
 
 void emu_time_toggle_playback(void) {
-    if (emu_record_is_recording()) { emu_record_stop(); }
-    if (emu_record_is_playing()) {
-        emu_record_playback_stop();
-        emu_time_popup(DLANG(TIME, PLAYBACK_STOPPED));
+    if (emu_ghost_is_recording()) {
+        emu_ghost_stop_recording();
+        emu_time_popup(DLANG(TIME, PLAYBACK_STARTED));
         return;
     }
-    if (emu_record_playback_start()) {
+
+    if (emu_ghost_toggle_playback()) {
         emu_time_popup(DLANG(TIME, PLAYBACK_STARTED));
+    } else if (emu_ghost_has_recording()) {
+        emu_time_popup(DLANG(TIME, PLAYBACK_STOPPED));
     } else {
         emu_time_popup(DLANG(TIME, PLAYBACK_FAILED));
     }
@@ -615,11 +618,8 @@ void emu_time_status(char *out, u32 outSize) {
     } else if (sSlow) {
         snprintf(out, outSize, DLANG(TIME, STATUS_SLOW),
                  (int)emu_time_clamped_speed(configEmuSlowSpeed, 2));
-    } else if (emu_record_is_recording()) {
-        snprintf(out, outSize, DLANG(TIME, STATUS_RECORDING), (int)emu_record_frame_count());
-    } else if (emu_record_is_playing()) {
-        snprintf(out, outSize, DLANG(TIME, STATUS_PLAYING),
-                 (int)emu_record_playback_frame(), (int)emu_record_frame_count());
+    } else if (emu_ghost_is_recording() || emu_ghost_is_playing()) {
+        emu_ghost_status(out, outSize);
     } else {
         out[0] = '\0';
     }

@@ -22,7 +22,7 @@
 #include "rng_position.h"
 #include "pc/djui/djui.h"
 #include "pc/djui/djui_panel_pause.h"
-#include "pc/emulator/emu_record.h"
+#include "pc/emulator/emu_ghost.h"
 #include "rumble_init.h"
 #include <prevent_bss_reordering.h>
 #include "bettercamera.h"
@@ -462,15 +462,11 @@ void run_demo_inputs(void) {
 void read_controller_inputs(void) {
     // If any controllers are plugged in, update the
     // controller information.
-    OSContPad *pad = gInteractableOverridePad ? &gInteractablePad : &gControllerPads[0];
     if (gControllerBits) {
         osRecvMesg(&gSIEventMesgQueue, &D_80339BEC, OS_MESG_BLOCK);
-        osContGetReadData(pad);
+        osContGetReadData(gInteractableOverridePad ? &gInteractablePad : &gControllerPads[0]);
     }
     run_demo_inputs();
-
-    // time control: record or replay player 1's pad before the game reads it
-    emu_record_pad_hook(pad);
 
     for (s32 i = 0; i < 1; i++) {
         struct Controller *controller = &gControllers[i];
@@ -617,6 +613,11 @@ void game_loop_one_iteration(void) {
     config_gfx_pool();
     read_controller_inputs();
     levelCommandAddr = level_script_execute(levelCommandAddr);
+
+    // time control: capture a ghost frame or drive the replayed ghost. Done
+    // after the world update so the ghost is drawn with this frame's pose.
+    emu_ghost_tick();
+
     display_and_vsync();
 
     // when debug info is enabled, print the "BUF %d" information.

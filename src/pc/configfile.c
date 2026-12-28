@@ -209,6 +209,7 @@ unsigned int configEmuFastForwardSpeed            = 4;
 unsigned int configEmuSlowSpeed                   = 3;
 unsigned int configEmuRewindMemoryMB              = 64;
 unsigned int configEmuRewindInterval              = 3;
+unsigned int configEmuGhostLength                 = 10;
 bool         configEmuShowIndicator               = true;
 unsigned int configStickDeadzone                  = 16;
 unsigned int configRumbleStrength                 = 50;
@@ -382,6 +383,7 @@ static const struct ConfigOption options[] = {
     {.name = "time_slow_speed",                .type = CONFIG_TYPE_UINT, .uintValue = &configEmuSlowSpeed},
     {.name = "time_rewind_memory_mb",          .type = CONFIG_TYPE_UINT, .uintValue = &configEmuRewindMemoryMB},
     {.name = "time_rewind_interval",           .type = CONFIG_TYPE_UINT, .uintValue = &configEmuRewindInterval},
+    {.name = "time_ghost_length",              .type = CONFIG_TYPE_UINT, .uintValue = &configEmuGhostLength},
     {.name = "time_show_indicator",            .type = CONFIG_TYPE_BOOL, .boolValue = &configEmuShowIndicator},
     {.name = "stick_deadzone",                 .type = CONFIG_TYPE_UINT, .uintValue = &configStickDeadzone},
     {.name = "rumble_strength",                .type = CONFIG_TYPE_UINT, .uintValue = &configRumbleStrength},
@@ -954,6 +956,8 @@ NEXT_OPTION:
     if (configEmuRewindMemoryMB > 512) { configEmuRewindMemoryMB = 512; }
     if (configEmuRewindInterval < 1)  { configEmuRewindInterval = 1; }
     if (configEmuRewindInterval > 60) { configEmuRewindInterval = 60; }
+    if (configEmuGhostLength < 1)  { configEmuGhostLength = 1; }
+    if (configEmuGhostLength > 60) { configEmuGhostLength = 60; }
 
     gMasterVolume = (f32)configMasterVolume / 127.0f;
 
