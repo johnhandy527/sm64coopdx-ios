@@ -32,6 +32,9 @@ In the app, go to **Sources → +**, paste that URL, then install SM64CoopDX fro
 
 ## Cutting a release IPA
 
+An IPA needs macOS and Xcode; see `docs/ios_toolchain.md` for why a Linux
+cross-build cannot substitute for it.
+
 The IPA version is not typed anywhere twice: `build_ios.sh` reads the **top
 version in `apps.json`** and stamps it onto `CFBundleShortVersionString` and
 `CFBundleVersion`, so the bundle, the AltStore/SideStore source feed and the

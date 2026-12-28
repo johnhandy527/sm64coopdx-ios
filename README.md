@@ -19,6 +19,11 @@ The current release is **151.2.0**, which adds the time controls, ghost recordin
 time trial with developer ghosts, optional rollback netcode and the 100% save
 file button.
 
+There is no Linux path to an IPA: iOS links against Apple's SDK and its
+frameworks, which only ship with Xcode. `docs/ios_toolchain.md` records the
+experiment that pins down exactly where a cross-build stops, and why building
+clang from source does not help.
+
 ## Time control
 
 Emulator style time controls are built in, in the spirit of Blinx the Time

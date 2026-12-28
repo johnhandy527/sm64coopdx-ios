@@ -1,0 +1,79 @@
+# Why the IPA is built on macOS
+
+An iOS app cannot be produced on Linux. That is not a policy choice in this
+repository, it is a property of the platform: iOS binaries link against Apple's
+SDK, and Apple's SDK ships only inside Xcode. This document records the
+experiment that establishes exactly where a Linux cross-build stops, so nobody
+has to repeat it.
+
+## The experiment
+
+Host: Debian 12, x86_64, 2 cores, 3 GB RAM, no root, no `clang`, no `cmake`, no
+Apple software. Toolchain under test: the compiler bundled with the `ziglang`
+PyPI wheel (Zig 0.17.1, which is clang under the hood and knows every Apple
+target).
+
+```sh
+pip install ziglang
+ZIG=$(dirname $(find ~/.venv -name zig -type f | head -n1))/zig
+```
+
+| Target | Command | Result |
+| --- | --- | --- |
+| Linux (control) | `zig cc hello.c -o hello` | works, runs |
+| `aarch64-macos` | `zig cc -target aarch64-macos hello.c` | **links**, 49 960-byte Mach-O |
+| `aarch64-ios` | `zig cc -target aarch64-ios hello.c` | `fatal error: 'stdio.h' file not found` |
+| `aarch64-ios` | same file, no `#include` at all | `error: undefined symbol: _printf` |
+| `aarch64-ios` | `zig cc -target aarch64-ios ui.c -framework UIKit` | `error: unable to find system framework "UIKit". searched paths: none` |
+| `aarch64-ios` | game source, `-fsyntax-only` | `include/ultra64.h:4:10: fatal error: 'math.h' file not found` |
+
+The first failure on the iOS target arrives 18 seconds in, and it is a missing
+header, not a missing compiler: the target is recognised, the frontend starts,
+and then there is nothing to include from. Zig ships exactly one Darwin stub
+library, `lib/libc/darwin/libSystem.tbd`, and its `libc/darwin` directory
+contains no headers at all — only that stub and an `SDKSettings.json`. The stub
+is the macOS one, which is why `aarch64-macos` links and `aarch64-ios` reports
+`undefined symbol: _printf` even for a hand-declared `printf`.
+
+A search of the whole filesystem for `UIKit.framework`, `iPhoneOS*.sdk` or
+`MacOSX*.sdk` returns nothing.
+
+## What the app needs that no Linux box has
+
+`CMakeLists.txt` links thirteen frameworks for the iOS build:
+
+```
+OpenGLES  Foundation  UIKit  AudioToolbox  CoreAudio  GameController
+CoreMotion  CoreHaptics  Metal  QuartzCore  AVFoundation  CoreGraphics
+CoreBluetooth
+```
+
+Each is a `.framework` inside the iPhoneOS SDK. None of them is open source, none
+is redistributable, and none is available from a package index. Even a
+hand-built clang + `ld64.lld` + `ldid` pipeline, which is entirely feasible to
+compile, would reach `unable to find system framework "UIKit"` and stop — the
+same wall, reached later.
+
+## The from-source alternative, priced
+
+`codeload.github.com` is reachable, so `llvm-project` sources can be fetched and
+clang + lld built locally. On 2 cores with 3 GB RAM that is a multi-hour compile
+(the LLVM link alone typically exceeds 3 GB), and the result still fails at the
+framework check above, because the missing piece was never the compiler. It is
+not attempted here for that reason.
+
+## The two routes that do work
+
+1. **A Mac.** `./build_ios.sh preflight` reports anything missing, then
+   `./build_ios.sh all` produces `sm64coopdx.ipa` in the repository root and
+   prints its byte size for the `"size"` field of `apps.json`.
+2. **The macOS CI job.** `.github/workflows/build-ios.yaml` runs on `macos-14`
+   with the base ROM supplied through the `BASEROM_US_Z64_B64` secret, uploads
+   the IPA as a build artifact, and attaches it to the GitHub release when a
+   `v*` tag is pushed. It refuses to build if the tag disagrees with the top
+   entry of `apps.json`.
+
+```
+gh secret set BASEROM_US_Z64_B64 --body "$(base64 -w0 baserom.us.z64)"
+git tag v151.2.0 && git push origin v151.2.0
+```
