@@ -213,7 +213,7 @@ static void djui_panel_time_control_settings_create(struct DjuiBase* caller) {
 }
 
 static void djui_panel_time_control_binds_create(struct DjuiBase* caller) {
-    f32 bindBodyHeight = 28 * 9 + 10;
+    f32 bindBodyHeight = 28 * 10 + 10; // ten binds
 
     struct DjuiThreePanel* panel = djui_panel_menu_create(DLANG(TIME, HOTKEYS), false);
     struct DjuiBase* body = djui_three_panel_get_body(panel);
