@@ -109,6 +109,15 @@ level and area they were taken in. Loading is refused when the checksum is wrong
 (`STATE IS CORRUPT`) or when the level/area differs (`WRONG LEVEL OR AREA`),
 because collision and spawn data are owned by the area.
 
+Matching the level and area is not enough on its own: the state holds raw
+pointers, which only stay valid in the same launch and the same build of that
+area. Each state also records a per-launch session id and an area generation
+that `load_area()` advances every time an area is built (entering it, warping
+back in, dying and respawning). A state from another launch or an earlier build
+of the area is refused (`STATE IS FROM AN EARLIER VISIT`). In practice this means
+slot files only load in the run that wrote them, and only until you leave the
+area or respawn.
+
 Files are written to `<user path>/savestates/slotN.st` (8 slots).
 
 ### What is intentionally not restored

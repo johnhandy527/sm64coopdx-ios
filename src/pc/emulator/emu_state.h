@@ -22,7 +22,7 @@
 #define EMU_STATE_SLOT_COUNT 8
 
 // bump when the layout of the blob changes so old files are rejected
-#define EMU_STATE_VERSION 2u
+#define EMU_STATE_VERSION 3u
 #define EMU_STATE_MAGIC   0x53545453u // "STTS"
 
 enum EmuStateResult {
@@ -33,7 +33,14 @@ enum EmuStateResult {
     EMU_STATE_ERR_EMPTY_SLOT,
     EMU_STATE_ERR_IO,
     EMU_STATE_ERR_BUSY,
+    EMU_STATE_ERR_STALE,       // taken in an earlier launch or an earlier build of this area
 };
+
+// Call whenever an area's objects are (re)built. States captured before the
+// call hold pointers into the old build and are refused afterwards. States are
+// also refused across launches, so a slot file only loads in the run that
+// wrote it.
+void emu_state_note_area_built(void);
 
 // Size in bytes of a captured state. Constant for a given build.
 u32 emu_state_get_size(void);

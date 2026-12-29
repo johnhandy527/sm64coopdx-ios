@@ -1,6 +1,8 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
+#include <time.h>
 
 #include "types.h"
 #include "game/area.h"
@@ -33,6 +35,8 @@ struct EmuStateHeader {
     u16 numPlayers;
     u16 objectCapacity;
     u32 globalTimer;
+    u32 session;        // launch that captured the state, see emu_state_session()
+    u32 areaGeneration; // which build of the area, see emu_state_note_area_built()
 };
 
 // Everything that is not a big array lives here, in one struct, so adding a
@@ -61,6 +65,28 @@ struct EmuStateObjectRoots {
 
 // object pool is huge, do not put it on the stack
 static struct Object sObjectScratch[OBJECT_POOL_CAPACITY];
+
+// A state holds raw pointers (into the level pool, collision data, behavior
+// scripts, animation tables). Matching the level and area is not enough for
+// them to be valid: after a relaunch ASLR moves everything, and leaving and
+// re-entering an area (or dying and respawning) rebuilds it. So every state
+// records the launch and the area build it came from, and is refused anywhere
+// else.
+static u32 sSessionId = 0;
+static u32 sAreaGeneration = 0;
+
+static u32 emu_state_session(void) {
+    if (sSessionId == 0) {
+        // not cryptographic, only has to differ between launches
+        sSessionId = (u32)time(NULL) ^ (u32)(uintptr_t)&sSessionId;
+        if (sSessionId == 0) { sSessionId = 1; }
+    }
+    return sSessionId;
+}
+
+void emu_state_note_area_built(void) {
+    sAreaGeneration++;
+}
 
 static u32 emu_state_payload_size(void) {
     u32 size = 0;
@@ -130,6 +156,8 @@ static void emu_state_write(u8 *blob) {
     header->numPlayers     = MAX_PLAYERS;
     header->objectCapacity = OBJECT_POOL_CAPACITY;
     header->globalTimer    = gGlobalTimer;
+    header->session        = emu_state_session();
+    header->areaGeneration = sAreaGeneration;
 
     u8 *cursor = blob + sizeof(*header);
     emu_copy_out(&cursor, gMarioStates,        MAX_PLAYERS * sizeof(struct MarioState));
@@ -205,6 +233,11 @@ static enum EmuStateResult emu_state_restore(const u8 *blob, u32 size, bool veri
     // Pointer bearing data only survives if we are in the same geometry
     if (header->levelNum != gCurrLevelNum || header->areaIndex != gCurrAreaIndex) {
         return EMU_STATE_ERR_WRONG_PLACE;
+    }
+
+    // ...and only in the launch and the build of that area that produced them
+    if (header->session != emu_state_session() || header->areaGeneration != sAreaGeneration) {
+        return EMU_STATE_ERR_STALE;
     }
 
     gCurrActNum    = header->actNum;
@@ -364,6 +397,7 @@ const char *emu_state_result_string(enum EmuStateResult result) {
         case EMU_STATE_ERR_EMPTY_SLOT:  return "SLOT IS EMPTY";
         case EMU_STATE_ERR_IO:          return "FILE ERROR";
         case EMU_STATE_ERR_BUSY:        return "BUSY";
+        case EMU_STATE_ERR_STALE:       return "STATE IS FROM AN EARLIER VISIT";
         default:                        return "UNKNOWN ERROR";
     }
 }
