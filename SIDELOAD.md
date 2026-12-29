@@ -14,7 +14,7 @@ For any option, the first step is to download and setup a **Sideloading tool** (
 
 ### Option 1: Install .ipa directly
 
-1. Download the `.ipa` from [Releases](https://github.com/LeoManrique/sm64coopdx-ios/releases/latest).
+1. Download the `.ipa` from [Releases](https://github.com/johnhandy527/sm64coopdx-ios/releases/latest).
 2. Use your **Sideloading tool** to install it on your device, signed with your Apple ID.
 3. Trust the certificate on the device, re-sign when needed.
 
@@ -23,12 +23,65 @@ For any option, the first step is to download and setup a **Sideloading tool** (
 If you use [AltStore](https://altstore.io/) or [SideStore](https://sidestore.io/), the easiest way to install and get update notifications automatically is to add this source:
 
 ```
-https://raw.githubusercontent.com/LeoManrique/sm64coopdx-ios/main/apps.json
+https://raw.githubusercontent.com/johnhandy527/sm64coopdx-ios/main/apps.json
 ```
 
 In the app, go to **Sources → +**, paste that URL, then install SM64CoopDX from the source. New releases will show up as updates without re-downloading anything manually.
 
 *SideStore* apparently has the option to automatically re-install the app, so it doesn't expire every 7 day. I haven't tested this myself yet.
+
+## Cutting a release IPA
+
+An IPA needs macOS and Xcode; see `docs/ios_toolchain.md` for why a Linux
+cross-build cannot substitute for it.
+
+The IPA version is not typed anywhere twice: `build_ios.sh` reads the **top
+version in `apps.json`** and stamps it onto `CFBundleShortVersionString` and
+`CFBundleVersion`, so the bundle, the AltStore/SideStore source feed and the
+release tag cannot drift apart.
+
+0. Check the machine can build: `./build_ios.sh preflight` lists every missing
+   prerequisite in one pass (Xcode, the iOS SDK, CMake, the base ROM, and the
+   Homebrew packages the asset step needs: `pkg-config`, `glew`, `sdl2`) along
+   with the version it would stamp. `lib/SDL2-source` is not vendored — the build
+   clones `release-2.32.10` into it on first run and CMake applies the two
+   patches in `patches/`.
+1. Add a version entry to the top of `apps.json` (version, date, `downloadURL`
+   pointing at the release tag, description). Its `version` is what gets built.
+2. Build it, either locally or in CI:
+
+```
+./build_ios.sh all            # macOS + Xcode + baserom.us.z64, writes sm64coopdx.ipa
+```
+
+or push a tag and let GitHub Actions do it:
+
+```
+git tag v151.2.0 && git push origin v151.2.0
+```
+
+The [Build iOS IPA](.github/workflows/build-ios.yaml) workflow runs on a macOS
+runner, builds the IPA, attaches it to that release and prints its size.
+
+The ROM cannot live in the repo, and it cannot live in a secret either: GitHub
+caps secrets at **48 KB**, while an 8 MiB ROM is ~11 MB once base64 encoded. So
+host your own dump somewhere the runner can reach and store only the pointer:
+
+```
+gh secret set BASEROM_US_Z64_URL   --body "https://example.com/baserom.us.z64"
+gh secret set BASEROM_US_Z64_TOKEN --body "<token>"   # only if that source is private
+gh secret set BASEROM_US_Z64_SHA1  --body "<sha1>"    # optional integrity check
+```
+
+The step downloads it, refuses anything that is not exactly 8388608 bytes, and
+verifies the sha1 when one is set.
+
+You can also run it from **Actions → Build iOS IPA → Run workflow** and download
+the IPA as an artifact instead of publishing a release.
+
+3. Fill in `"size"` in the new `apps.json` entry with the byte size the build
+   printed. AltStore/SideStore use it for the download progress, and it can only
+   be known after the IPA exists.
 
 ## Get updated instructions
 
@@ -49,7 +102,7 @@ Include:
 - What I need to install on my computer (if anything)
 - How long the signature lasts and how I refresh it
 
-The app I'm sideloading is https://github.com/LeoManrique/sm64coopdx-ios/releases/latest.
+The app I'm sideloading is https://github.com/johnhandy527/sm64coopdx-ios/releases/latest.
 Nothing jailbreak-related.
 ```
 

@@ -7,6 +7,11 @@ set -e
 BUILD_DIR="build-ios"
 CONFIG="Release"
 IPA_NAME="sm64coopdx.ipa"
+# SDL2 is not vendored (lib/SDL2-source is gitignored); CMake add_subdirectory()s it,
+# so a fresh checkout has to fetch it before configuring. Both patches in patches/
+# apply cleanly to every 2.32.x release; pin the newest.
+SDL2_TAG="${SDL2_TAG:-release-2.32.10}"
+SDL2_SRC="lib/SDL2-source"
 
 # CFBundleShortVersionString for the IPA, resolved in priority order:
 #   1. APP_VERSION env var, if set   (e.g. APP_VERSION=1.2.3 ./build_ios.sh)
@@ -17,32 +22,97 @@ APP_VERSION="${APP_VERSION:-$(python3 -c "import json;print(json.load(open('apps
 [ -z "$APP_VERSION" ] && APP_VERSION="1.0"
 
 # ---- Prerequisites check ----
+# Reports everything that is missing in one pass instead of dying on the first
+# missing tool, because the usual failure is "this is not a Mac" and a one line
+# error hides the other four things that are also absent.
+preflight() {
+    echo "== Preflight =="
+    echo "host:      $(uname -s) $(uname -m)"
+    echo "version:   $APP_VERSION (from apps.json)"
+    echo "output:    $IPA_NAME"
+    echo
+
+    if [ "$(uname -s)" != "Darwin" ]; then
+        echo "note: this script needs macOS. The IPA cannot be produced on $(uname -s):"
+        echo "      iOS apps are built against Apple's SDK with Apple's toolchain, and"
+        echo "      that SDK only ships with Xcode. Use a Mac, or push a v* tag and let"
+        echo "      .github/workflows/build-ios.yaml build it on a macOS runner."
+        echo
+    fi
+
+    FAILED=0
+    require() {
+        local name="$1" hint="$2"
+        if [ -z "$(command -v "$name" 2>/dev/null)" ]; then
+            echo "missing:   $name — $hint"
+            FAILED=1
+        else
+            echo "found:     $name"
+        fi
+    }
+
+    require cmake "brew install cmake"
+    require make "install the Xcode command line tools: xcode-select --install"
+    require python3 "needed to read the version out of apps.json"
+    require xcrun "install Xcode from the App Store"
+
+    if command -v xcrun &> /dev/null; then
+        if xcrun --sdk iphoneos --show-sdk-path &> /dev/null; then
+            echo "found:     iOS SDK ($(xcrun --sdk iphoneos --show-sdk-path))"
+        else
+            echo "missing:   iOS SDK — install Xcode and run xcodebuild -downloadPlatform iOS"
+            FAILED=1
+        fi
+    else
+        echo "missing:   iOS SDK — install Xcode from the App Store"
+        FAILED=1
+    fi
+
+    # The asset step is a full desktop build, so its macOS dependencies are part of
+    # building an IPA. Missing glew/sdl2 here used to surface 20 minutes into make.
+    require pkg-config "brew install pkg-config"
+    if command -v sdl2-config &> /dev/null; then
+        echo "found:     sdl2 ($(sdl2-config --version 2>/dev/null))"
+    else
+        echo "missing:   sdl2 — brew install sdl2"
+        FAILED=1
+    fi
+    if command -v pkg-config &> /dev/null && pkg-config --exists glew 2>/dev/null; then
+        echo "found:     glew ($(pkg-config --modversion glew 2>/dev/null))"
+    else
+        echo "missing:   glew — brew install glew"
+        FAILED=1
+    fi
+
+    if [ -d "$SDL2_SRC" ]; then
+        echo "found:     $SDL2_SRC"
+    else
+        echo "fetch:     $SDL2_SRC is missing, the build will clone $SDL2_TAG"
+    fi
+
+    if [ -f "baserom.us.z64" ]; then
+        local romsize
+        romsize=$(wc -c < "baserom.us.z64" | tr -d ' ')
+        echo "found:     baserom.us.z64 ($romsize bytes)"
+        if [ "$romsize" != "8388608" ]; then
+            echo "warning:   baserom.us.z64 should be 8388608 bytes; this is not the US ROM"
+        fi
+    else
+        echo "missing:   baserom.us.z64 — place your US base ROM in the repo root"
+        FAILED=1
+    fi
+
+    echo
+    if [ "$FAILED" -ne 0 ]; then
+        echo "==> Preflight failed. Fix the items above before building."
+        return 1
+    fi
+    echo "==> Preflight passed, this machine can build $IPA_NAME."
+    return 0
+}
+
 check_prerequisites() {
-    if ! command -v cmake &> /dev/null; then
-        echo "Error: cmake not found. Install with: brew install cmake"
-        exit 1
-    fi
-
-    if ! command -v xcrun &> /dev/null; then
-        echo "Error: Xcode command line tools not found. Install with: xcode-select --install"
-        exit 1
-    fi
-
-    if ! xcrun --sdk iphoneos --show-sdk-path &> /dev/null; then
-        echo "Error: iOS SDK not found. Install Xcode from the App Store."
-        exit 1
-    fi
-
-    if ! command -v make &> /dev/null; then
-        echo "Error: make not found."
-        exit 1
-    fi
-
-    if [ ! -f "baserom.us.z64" ]; then
-        echo "Error: baserom.us.z64 not found in repo root."
-        echo "Place your base ROM as baserom.us.z64 before building."
-        exit 1
-    fi
+    preflight || exit 1
 }
 
 # ---- Desktop build (generates assets) ----
@@ -87,7 +157,18 @@ desktop() {
 }
 
 # ---- Generate Xcode project ----
+ensure_sdl2_source() {
+    if [ -d "$SDL2_SRC/src" ]; then
+        echo "==> SDL2 source already present at $SDL2_SRC"
+        return
+    fi
+    echo "==> Fetching SDL2 $SDL2_TAG into $SDL2_SRC..."
+    rm -rf "$SDL2_SRC"
+    git clone --depth 1 --branch "$SDL2_TAG" https://github.com/libsdl-org/SDL "$SDL2_SRC"
+}
+
 generate() {
+    ensure_sdl2_source
     echo "==> Generating Xcode project (version $APP_VERSION)..."
     cmake -B "$BUILD_DIR" -G Xcode \
         -DCMAKE_SYSTEM_NAME=iOS \
@@ -128,12 +209,15 @@ ipa() {
     fi
 
     echo "==> Packaging IPA..."
+    # resolve the destination before cd-ing, $OLDPWD is fragile inside a subshell
+    OUT_DIR="$(pwd)"
     TMPDIR=$(mktemp -d)
     mkdir -p "$TMPDIR/Payload"
     cp -R "$APP_PATH" "$TMPDIR/Payload/"
-    (cd "$TMPDIR" && zip -r -q "$OLDPWD/$IPA_NAME" Payload/)
+    (cd "$TMPDIR" && zip -r -q "$OUT_DIR/$IPA_NAME" Payload/)
     rm -rf "$TMPDIR"
-    echo "==> Created $IPA_NAME ($(du -h "$IPA_NAME" | cut -f1))"
+    # the exact byte size is what goes into the "size" field of apps.json
+    echo "==> Created $IPA_NAME ($(du -h "$OUT_DIR/$IPA_NAME" | cut -f1), $(wc -c < "$OUT_DIR/$IPA_NAME" | tr -d ' ') bytes)"
 }
 
 # ---- Full pipeline ----
@@ -156,6 +240,7 @@ usage() {
     echo "  ipa         Package .app into .ipa for sideloading"
     echo "  desktop     Build native desktop (macOS) .app bundle at build/us_pc/sm64coopdx.app"
     echo "  all         Full pipeline: build assets + clean + build iOS + package IPA"
+    echo "  preflight   Report missing prerequisites without building anything"
     echo ""
     echo "Prerequisites:"
     echo "  - macOS with Xcode and iOS SDK installed"
@@ -170,5 +255,6 @@ case "${1:-}" in
     ipa)            ipa ;;
     desktop)        check_prerequisites; desktop ;;
     all)            all ;;
+    preflight)      preflight ;;
     *)              all ;;
 esac

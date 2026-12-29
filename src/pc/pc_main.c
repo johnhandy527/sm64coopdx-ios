@@ -49,6 +49,7 @@
 #include "pc/djui/djui_panel_modlist.h"
 #include "pc/djui/djui_ctx_display.h"
 #include "pc/djui/djui_fps_display.h"
+#include "pc/emulator/emu_time.h"
 #include "pc/djui/djui_lua_profiler.h"
 #include "pc/debuglog.h"
 #include "pc/utils/misc.h"
@@ -348,7 +349,8 @@ void produce_interpolation_frames_and_delay(void) {
 static s16 sAudioBuffer[SAMPLES_HIGH * 2 * 2] = { 0 };
 
 inline static void buffer_audio(void) {
-    bool shouldMute = (configMuteFocusLoss && !gWindowApi->has_focus()) || (gMasterVolume == 0);
+    bool shouldMute = (configMuteFocusLoss && !gWindowApi->has_focus()) || (gMasterVolume == 0)
+                   || emu_time_should_mute_audio();
     if (!shouldMute) {
         set_sequence_player_volume(SEQ_PLAYER_LEVEL, (f32)configMusicVolume / 127.0f * (f32)gLuaVolumeLevel / 127.0f);
         set_sequence_player_volume(SEQ_PLAYER_SFX,   (f32)configSfxVolume / 127.0f * (f32)gLuaVolumeSfx / 127.0f);
@@ -404,7 +406,19 @@ void produce_one_frame(void) {
 
     CTX_EXTENT(CTX_INTERP, patch_interpolations_before);
 
-    CTX_EXTENT(CTX_GAME_LOOP, game_loop_one_iteration);
+    // Time control decides how many game iterations this rendered tick runs:
+    // 0 freezes the world (pause, rewind), more than 1 is fast forward.
+    u32 iterations = emu_time_begin_frame();
+    if (iterations == 0) {
+        // Keep input, touch controls and the DJUI alive while the world is
+        // frozen, and draw whatever state rewind just restored
+        CTX_EXTENT(CTX_GAME_LOOP, render_frozen_frame);
+    } else {
+        for (u32 i = 0; i < iterations; i++) {
+            CTX_EXTENT(CTX_GAME_LOOP, game_loop_one_iteration);
+        }
+    }
+    emu_time_end_frame();
 
     CTX_EXTENT(CTX_SMLUA, smlua_update);
 
@@ -632,6 +646,8 @@ int main(int argc, char *argv[]) {
     } else {
         network_init(NT_NONE, false);
     }
+
+    emu_time_init();
 
     // main loop
     while (true) {

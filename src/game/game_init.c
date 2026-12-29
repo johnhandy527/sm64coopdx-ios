@@ -10,6 +10,7 @@
 #include "buffers/zbuffer.h"
 #include "engine/level_script.h"
 #include "game_init.h"
+#include "area.h"
 #include "main.h"
 #include "memory.h"
 #include "profiler.h"
@@ -22,6 +23,9 @@
 #include "rng_position.h"
 #include "pc/djui/djui.h"
 #include "pc/djui/djui_panel_pause.h"
+#include "pc/emulator/emu_ghost.h"
+#include "pc/emulator/emu_rollback.h"
+#include "pc/emulator/emu_timetrial.h"
 #include "rumble_init.h"
 #include <prevent_bss_reordering.h>
 #include "bettercamera.h"
@@ -458,15 +462,10 @@ void run_demo_inputs(void) {
 }
 
 // update the controller struct with available inputs if present.
-void read_controller_inputs(void) {
-    // If any controllers are plugged in, update the
-    // controller information.
-    if (gControllerBits) {
-        osRecvMesg(&gSIEventMesgQueue, &D_80339BEC, OS_MESG_BLOCK);
-        osContGetReadData(gInteractableOverridePad ? &gInteractablePad : &gControllerPads[0]);
-    }
-    run_demo_inputs();
-
+// Moves whatever is in gControllerPads into the controller structs. Split out of
+// read_controller_inputs() so the rollback re-simulation can replay a recorded
+// pad through exactly the same path as a live one.
+void apply_controller_inputs(void) {
     for (s32 i = 0; i < 1; i++) {
         struct Controller *controller = &gControllers[i];
 
@@ -495,8 +494,19 @@ void read_controller_inputs(void) {
             controller->stickY = 0;
             controller->stickMag = 0;
         }
-
     }
+}
+
+void read_controller_inputs(void) {
+    // If any controllers are plugged in, update the
+    // controller information.
+    if (gControllerBits) {
+        osRecvMesg(&gSIEventMesgQueue, &D_80339BEC, OS_MESG_BLOCK);
+        osContGetReadData(gInteractableOverridePad ? &gInteractablePad : &gControllerPads[0]);
+    }
+    run_demo_inputs();
+
+    apply_controller_inputs();
 
     // For some reason, player 1's inputs are copied to player 3's port. This
     // potentially may have been a way the developers "recorded" the inputs
@@ -597,6 +607,23 @@ void thread5_game_loop(UNUSED void *arg) {
     gGlobalTimer++;
 }
 
+// One rendered tick with the simulation frozen (time control pause, rewind).
+// Builds a fresh display list for the world exactly as it stands, the same way
+// level_script_execute() ends, but runs no level script and advances no timer.
+// Without it the previous display list is re-sent: DJUI input, panels, popups
+// and the touch controls are all handled from djui_render() inside
+// end_master_display_list(), so a frozen world would also freeze the menus
+// (on iOS, with no hotkeys, there is no way back out), and a rewound state
+// would never be drawn.
+void render_frozen_frame(void) {
+    config_gfx_pool();
+    read_controller_inputs();
+    init_render_image();
+    render_game();
+    end_master_display_list();
+    alloc_display_list(0);
+}
+
 void game_loop_one_iteration(void) {
     profiler_log_thread5_time(THREAD5_START);
 
@@ -611,7 +638,23 @@ void game_loop_one_iteration(void) {
     audio_game_loop_tick();
     config_gfx_pool();
     read_controller_inputs();
+
+    // rollback: if a remote player's authoritative state has landed, rewind and
+    // re-simulate the frames it belongs to before this frame runs.
+    emu_rollback_frame_begin();
+
     levelCommandAddr = level_script_execute(levelCommandAddr);
+
+    // time control: capture a ghost frame or drive the replayed ghost. Done
+    // after the world update so the ghost is drawn with this frame's pose.
+    emu_ghost_tick();
+
+    // time trial: timer, dev ghost pacing and the finish check
+    emu_time_trial_tick();
+
+    // rollback: remember this frame's world and pad
+    emu_rollback_frame_end();
+
     display_and_vsync();
 
     // when debug info is enabled, print the "BUF %d" information.

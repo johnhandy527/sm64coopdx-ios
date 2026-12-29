@@ -9,6 +9,7 @@
 #include "djui_panel_confirm.h"
 #include "djui_ctx_display.h"
 #include "djui_fps_display.h"
+#include "djui_panel_time_control.h"
 #include "djui_lua_profiler.h"
 #include "../debuglog.h"
 #include "pc/cliopts.h"
@@ -66,6 +67,7 @@ void djui_shutdown(void) {
     }
 
     djui_fps_display_destroy();
+    djui_time_display_destroy();
     djui_ctx_display_destroy();
     djui_lua_profiler_destroy();
 
@@ -132,6 +134,7 @@ void djui_init(void) {
     djui_console_create();
 
     djui_fps_display_create();
+    djui_time_display_create();
     djui_ctx_display_create();
     djui_lua_profiler_create();
 
@@ -243,6 +246,7 @@ void djui_render(void) {
     }
 
     djui_fps_display_render();
+    djui_time_display_render();
     djui_ctx_display_render();
 
     if (sDjuiLuaErrorTimeout > 0) {

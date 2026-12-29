@@ -9,10 +9,13 @@
 #include "djui_panel_menu.h"
 #include "djui_panel_confirm.h"
 #include "djui_panel_mod_menu.h"
+#include "djui_panel_time_control.h"
 #include "pc/pc_main.h"
+#include "pc/save_file_perfect.h"
 #include "pc/network/network.h"
 #include "pc/lua/smlua_hooks.h"
 #include "game/object_helpers.h"
+#include "game/area.h"
 #include "behavior_table.h"
 
 bool gDjuiPanelPauseCreated = false;
@@ -34,6 +37,24 @@ void djui_panel_pause_disconnect_key_update(int scancode) {
             djui_panel_pause_quit_yes(NULL);
         }
     }
+}
+
+static void djui_panel_pause_perfect_save_yes(UNUSED struct DjuiBase* caller) {
+    if (!save_file_perfect_current()) {
+        djui_popup_create(DLANG(PAUSE, PERFECT_SAVE_FAILED), 2);
+        return;
+    }
+
+    char message[96];
+    snprintf(message, sizeof(message), DLANG(PAUSE, PERFECT_SAVE_DONE_FORMAT), (int)save_file_perfect_star_count());
+    djui_popup_create(message, 2);
+}
+
+static void djui_panel_pause_perfect_save(struct DjuiBase* caller) {
+    djui_panel_confirm_create(caller,
+                              DLANG(PAUSE, PERFECT_SAVE_TITLE),
+                              DLANG(PAUSE, PERFECT_SAVE_CONFIRM),
+                              djui_panel_pause_perfect_save_yes);
 }
 
 static void djui_panel_pause_quit(struct DjuiBase* caller) {
@@ -66,8 +87,14 @@ void djui_panel_pause_create(struct DjuiBase* caller) {
             djui_button_right_create(&rect1->base, DLANG(PAUSE, DYNOS_PACKS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_dynos_create);
         }
 
-        struct DjuiButton* button3 = djui_button_create(body, DLANG(PAUSE, OPTIONS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_options_create);
+        struct DjuiButton* button3 = djui_button_create(body, DLANG(TIME, TIME_CONTROL), DJUI_BUTTON_STYLE_NORMAL, djui_panel_time_control_create);
         defaultBase = &button3->base;
+
+        djui_button_create(body, DLANG(PAUSE, OPTIONS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_options_create);
+
+        if (gNetworkType == NT_NONE && gCurrSaveFileNum > 0) {
+            djui_button_create(body, DLANG(PAUSE, PERFECT_SAVE), DJUI_BUTTON_STYLE_NORMAL, djui_panel_pause_perfect_save);
+        }
 
         if (gNetworkType == NT_SERVER) {
             djui_button_create(body, DLANG(PAUSE, SERVER_SETTINGS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_host_create);

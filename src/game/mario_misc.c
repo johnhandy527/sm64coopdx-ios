@@ -25,6 +25,7 @@
 #include "hardcoded.h"
 #include "sound_init.h"
 #include "pc/network/network.h"
+#include "pc/emulator/emu_ghost.h"
 #include "pc/lua/smlua_hooks.h"
 #include "pc/mods/mods.h"
 
@@ -368,11 +369,18 @@ s8 geo_get_processing_mario_index(struct Object *obj) {
 }
 
 struct MarioState *geo_get_mario_state(void) {
+    // a ghost replay is drawn with Mario's geo graph but owns its own state
+    struct MarioState *ghostState = emu_ghost_mario_state_for(gCurGraphNodeProcessingObject);
+    if (ghostState != NULL) { return ghostState; }
+
     u8 index = geo_get_processing_object_index();
     return &gMarioStates[index];
 }
 
 struct MarioBodyState *geo_get_body_state(void) {
+    struct MarioBodyState *ghostBody = emu_ghost_body_state_for(gCurGraphNodeProcessingObject);
+    if (ghostBody != NULL) { return ghostBody; }
+
     u8 index = geo_get_processing_object_index();
     return &gBodyStates[index];
 }
