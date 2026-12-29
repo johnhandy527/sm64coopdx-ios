@@ -37,6 +37,7 @@
 #include "../cliopts.h"
 
 #include "pc/controller/controller_keyboard.h"
+#include "pc/emulator/emu_timetrial.h"
 #ifdef TOUCH_CONTROLS
 #include "pc/controller/controller_touchscreen.h"
 #include "pc/djui/djui_interactable.h"
@@ -125,6 +126,16 @@ static void gfx_sdl_reset_dimension_and_pos(void) {
     gfx_sdl_set_vsync(configWindow.vsync);
 }
 
+// iOS delivers app lifecycle events through the event queue only once the
+// app polls again, which can be after it was suspended; a watch runs at once.
+static int gfx_sdl_lifecycle_watch(void *userdata, SDL_Event *event) {
+    (void)userdata;
+    if (event->type == SDL_APP_WILLENTERBACKGROUND || event->type == SDL_APP_TERMINATING) {
+        emu_time_trial_flush_now();
+    }
+    return 1;
+}
+
 static void gfx_sdl_init(const char *window_title) {
 #if defined(_WIN32)
     SetProcessDPIAware();
@@ -135,6 +146,7 @@ static void gfx_sdl_init(const char *window_title) {
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
 #endif
     SDL_Init(SDL_INIT_VIDEO);
+    SDL_AddEventWatch(gfx_sdl_lifecycle_watch, NULL);
 #ifdef TARGET_IOS
     platform_ios_init_keyboard_observer();
 #endif

@@ -89,27 +89,74 @@ static void tt_best_load(void) {
     fclose(f);
 }
 
+#ifdef _WIN32
+// Declared here rather than pulling <windows.h> into game code.
+__declspec(dllimport) int __stdcall MoveFileExA(const char *from, const char *to, unsigned long flags);
+#define TT_MOVEFILE_REPLACE_EXISTING 0x1
+#define TT_MOVEFILE_WRITE_THROUGH    0x8
+#endif
+
+// Replaces best.txt with the finished temp file. POSIX rename() does this
+// atomically; the Windows CRT rename() refuses when the target exists, so
+// Windows uses MoveFileEx, which replaces without deleting the good copy first.
+static bool tt_best_replace(void) {
+#ifdef _WIN32
+    return MoveFileExA(sBestTmpPath, sBestFilePath,
+                       TT_MOVEFILE_REPLACE_EXISTING | TT_MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    return rename(sBestTmpPath, sBestFilePath) == 0;
+#endif
+}
+
 // Writes best.txt. Never called from the star frame itself: a finish only
 // marks the table dirty, and tt_best_flush() writes it once the star dance
-// is over. The file is written to a temp name and renamed over the old one,
-// so an interrupted write cannot leave a half file that breaks the next load.
-static void tt_best_save(void) {
-    sBestDirty = false;
-    if (!tt_best_paths()) { return; }
+// is over. The file is written to a temp name and replaces the old one only
+// after every line was written, so an interrupted or failed write cannot
+// leave a half file that breaks the next load. Returns true once best.txt
+// holds the table; the dirty flag is cleared only then, so a failed save is
+// retried.
+static bool tt_best_save(void) {
+    if (!tt_best_paths()) { return false; }
     if (!fs_sys_dir_exists(sBestDirPath)) { fs_sys_mkdir(sBestDirPath); }
 
     FILE *f = fopen(sBestTmpPath, "w");
-    if (f == NULL) { return; }
+    if (f == NULL) { return false; }
+    bool ok = true;
     u32 count = (sBestCount > TT_BEST_MAX_ENTRIES) ? TT_BEST_MAX_ENTRIES : sBestCount;
-    for (u32 i = 0; i < count; i++) {
-        fprintf(f, "%d %d %u\n", (int)sBest[i].levelNum, (int)sBest[i].areaIndex, (unsigned int)sBest[i].frames);
+    for (u32 i = 0; i < count && ok; i++) {
+        if (fprintf(f, "%d %d %u\n", (int)sBest[i].levelNum, (int)sBest[i].areaIndex,
+                    (unsigned int)sBest[i].frames) < 0) { ok = false; }
     }
-    if (fclose(f) != 0) { remove(sBestTmpPath); return; }
-    if (rename(sBestTmpPath, sBestFilePath) != 0) { remove(sBestTmpPath); }
+    if (ok && (fflush(f) != 0 || ferror(f))) { ok = false; }
+    if (fclose(f) != 0) { ok = false; }
+    if (!ok || !tt_best_replace()) { remove(sBestTmpPath); return false; }
+
+    sBestDirty = false;
+    return true;
 }
 
+// A failed save waits this long before the next try, so a full disk or a
+// read-only folder does not turn into a file write on every game tick.
+#define TT_SAVE_RETRY_FRAMES 300
+static u32 sBestRetryAt = 0;
+static bool sBestRetryPending = false;
+
 static void tt_best_flush(void) {
-    if (sBestDirty) { tt_best_save(); }
+    if (!sBestDirty) { return; }
+    if (sBestRetryPending && (s32)(gGlobalTimer - sBestRetryAt) < 0) { return; }
+    if (tt_best_save()) {
+        sBestRetryPending = false;
+    } else {
+        sBestRetryPending = true;
+        sBestRetryAt = gGlobalTimer + TT_SAVE_RETRY_FRAMES;
+    }
+}
+
+void emu_time_trial_flush_now(void) {
+    if (sBestDirty) {
+        sBestRetryPending = false;
+        tt_best_flush();
+    }
 }
 
 static struct EmuTimeTrialBest *tt_best_for(s16 levelNum, s16 areaIndex) {
