@@ -7,18 +7,6 @@ set(CMAKE_CXX_STANDARD 17)
 # ---- Options ----
 option(TARGET_IOS "Build for iOS" ON)
 
-# Device vs simulator selection. Configure the simulator with
-#   -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64
-set(IOS_SIMULATOR FALSE)
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    if(CMAKE_OSX_SYSROOT MATCHES "simulator" OR CMAKE_XCODE_EFFECTIVE_PLATFORMS MATCHES "simulator")
-        set(IOS_SIMULATOR TRUE)
-    else()
-        set(IOS_SIMULATOR FALSE)
-    endif()
-    message(STATUS "iOS target: ${CMAKE_OSX_ARCHITECTURES}, simulator=${IOS_SIMULATOR}")
-endif()
-
 # ---- Root of the game source tree ----
 set(GAME_ROOT ${CMAKE_SOURCE_DIR})
 set(BUILD_PC_DIR ${GAME_ROOT}/build/us_pc)
@@ -216,32 +204,6 @@ include_directories(${GAME_ROOT}/lib/SDL2-source/include)
 # ---- Lua 5.3 (prebuilt static library for iOS) ----
 include_directories(${GAME_ROOT}/lib/lua/include)
 
-# Prebuilt static libraries are architecture- and platform-specific: the device
-# archives are arm64 iphoneos and cannot link into the simulator. Simulator
-# slices live in *-sim directories and are produced by scripts/build-ios-deps.sh.
-if(IOS_SIMULATOR)
-    set(IOS_LUA_LIB_DIR ${GAME_ROOT}/lib/lua/ios-sim)
-    set(IOS_COOPNET_LIB_DIR ${GAME_ROOT}/lib/coopnet/ios-sim)
-else()
-    set(IOS_LUA_LIB_DIR ${GAME_ROOT}/lib/lua/ios)
-    set(IOS_COOPNET_LIB_DIR ${GAME_ROOT}/lib/coopnet/ios)
-endif()
-foreach(REQUIRED_LIB
-    ${IOS_LUA_LIB_DIR}/liblua53.a
-    ${IOS_COOPNET_LIB_DIR}/libcoopnet.a
-    ${IOS_COOPNET_LIB_DIR}/libjuice.a)
-    if(NOT EXISTS ${REQUIRED_LIB})
-        if(IOS_SIMULATOR)
-            set(IOS_DEPS_TARGET simulator)
-        else()
-            set(IOS_DEPS_TARGET device)
-        endif()
-        message(FATAL_ERROR
-            "Missing iOS dependency ${REQUIRED_LIB}. "
-            "Run ./scripts/build-ios-deps.sh ${IOS_DEPS_TARGET} on macOS first.")
-    endif()
-endforeach()
-
 # ---- iOS App Bundle ----
 # iOS Objective-C sources
 set(IOS_OBJC_FILES
@@ -264,14 +226,14 @@ set_source_files_properties(
 target_link_libraries(sm64coopdx
     SDL2main
     SDL2-static
-    ${IOS_LUA_LIB_DIR}/liblua53.a
+    ${GAME_ROOT}/lib/lua/ios/liblua53.a
     z
 )
 
 # CoopNet (prebuilt static libraries for iOS)
 target_link_libraries(sm64coopdx
-    ${IOS_COOPNET_LIB_DIR}/libcoopnet.a
-    ${IOS_COOPNET_LIB_DIR}/libjuice.a
+    ${GAME_ROOT}/lib/coopnet/ios/libcoopnet.a
+    ${GAME_ROOT}/lib/coopnet/ios/libjuice.a
 )
 
 # Marketing version -> CFBundleShortVersionString (via $(MARKETING_VERSION) in Info.plist).
@@ -288,7 +250,6 @@ set_target_properties(sm64coopdx PROPERTIES
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${IOS_MARKETING_VERSION}"
     MACOSX_BUNDLE_INFO_PLIST ${GAME_ROOT}/platform/ios/Info.plist
     XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
-    XCODE_ATTRIBUTE_SUPPORTED_PLATFORMS "iphoneos iphonesimulator"
     XCODE_ATTRIBUTE_CODE_SIGN_STYLE "Automatic"
     XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET "15.0"
     XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.sm64coopdx.ios"
