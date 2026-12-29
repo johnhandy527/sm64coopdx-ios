@@ -30,6 +30,13 @@ fetch_lua() {
         echo "==> Fetching Lua $LUA_VER ..."
         curl -fsSL "https://www.lua.org/ftp/lua-$LUA_VER.tar.gz" | tar -xz -C "$SRC"
     fi
+    # iOS has no system(): newer SDKs (Xcode 26+) mark it unavailable, which is
+    # a hard error in loslib.c's os.execute. Make os.execute report "no shell"
+    # the way Lua 5.4 does under LUA_USE_IOS. Idempotent.
+    local loslib="$SRC/lua-$LUA_VER/src/loslib.c"
+    if grep -q 'int stat = system(cmd);' "$loslib"; then
+        sed -i '' 's/int stat = system(cmd);/int stat = ((void)cmd, -1); \/\* iOS: no system() \*\//' "$loslib"
+    fi
 }
 
 fetch_juice() {
