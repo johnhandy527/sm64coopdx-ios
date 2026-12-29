@@ -30,6 +30,11 @@ on:
         required: false
         type: string
         default: ""
+      xcode:
+        description: "Xcode to build with, e.g. 26.3 or 16.4 (default: the image's default; 'latest' picks the newest installed)"
+        required: false
+        type: string
+        default: ""
   push:
     tags:
       - "v*"
@@ -103,6 +108,24 @@ jobs:
             exit 1
           fi
           echo "tag $GITHUB_REF_NAME matches apps.json ($APPS_JSON_VERSION)"
+
+      - name: Select Xcode
+        if: github.event.inputs.xcode != ''
+        env:
+          XCODE_WANTED: ${{ github.event.inputs.xcode }}
+        run: |
+          if [ "$XCODE_WANTED" = "latest" ]; then
+            APP=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -E 'Xcode_[0-9.]+\.app$' | sort -V | tail -1)
+          else
+            APP="/Applications/Xcode_${XCODE_WANTED}.app"
+          fi
+          if [ -z "$APP" ] || [ ! -d "$APP" ]; then
+            echo "::error::Xcode '$XCODE_WANTED' is not installed on this runner. Installed: $(ls -d /Applications/Xcode_*.app | xargs -n1 basename | tr '\n' ' ')"
+            exit 1
+          fi
+          sudo xcode-select -s "$APP/Contents/Developer"
+          echo "DEVELOPER_DIR=$APP/Contents/Developer" >> "$GITHUB_ENV"
+          echo "using $APP"
 
       - name: Show the toolchain
         run: |
