@@ -31,6 +31,9 @@ enum EmuTimeTrialState emu_time_trial_state(void);
 // Call once per game iteration.
 void emu_time_trial_tick(void);
 
+// Call when the local player collects a star. Counts only while a run is going.
+void emu_time_trial_note_star_collected(void);
+
 u32  emu_time_trial_run_frames(void);
 s32  emu_time_trial_delta_frames(void);   // negative = ahead of the dev ghost
 bool emu_time_trial_has_dev_ghost(void);

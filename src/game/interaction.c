@@ -31,6 +31,7 @@
 #include "pc/configfile.h"
 #include "pc/network/network.h"
 #include "pc/network/lag_compensation.h"
+#include "pc/emulator/emu_timetrial.h"
 #include "pc/lua/smlua_hooks.h"
 #include "pc/lua/utils/smlua_obj_utils.h"
 
@@ -992,6 +993,7 @@ u32 interact_star_or_key(struct MarioState *m, UNUSED u32 interactType, struct O
         if (m == &gMarioStates[0]) {
             // sync the star collection
             network_send_collect_star(o, m->numCoins, starIndex);
+            emu_time_trial_note_star_collected();
         }
         save_file_collect_star_or_key(m->numCoins, starIndex, 0);
 
