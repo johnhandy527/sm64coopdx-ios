@@ -84,7 +84,7 @@ build_variant() {
     for f in "$juice_src"/src/*.c; do
         xcrun --sdk "$sdk" clang -target "$target" -isysroot "$sysroot" \
             -O2 -fPIC -DRELEASE=1 -DUSE_NETTLE=0 -DJUICE_STATIC \
-            -I"$juice_src/include" -I"$juice_src/src" -c "$f" -o "$obj/juice/$(basename "${f%.c}").o"
+            -I"$juice_src/include" -I"$juice_src/include/juice" -I"$juice_src/src" -c "$f" -o "$obj/juice/$(basename "${f%.c}").o"
     done
     xcrun --sdk "$sdk" ar rcs "$out_coop/libjuice.a" "$obj"/juice/*.o
     xcrun --sdk "$sdk" ranlib "$out_coop/libjuice.a"
