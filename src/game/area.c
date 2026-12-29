@@ -24,6 +24,7 @@
 #include "gfx_dimensions.h"
 #include "game/ingame_menu.h"
 #include "pc/network/network.h"
+#include "pc/emulator/emu_state.h"
 #include "pc/lua/smlua_hooks.h"
 #include "pc/djui/djui.h"
 #include "pc/djui/djui_hud_utils.h"
@@ -281,6 +282,7 @@ void load_area(s32 index) {
             gCurrentArea->nextSyncID = gCurrentArea->objectSpawnInfos->syncID + 10;
         }
         gCurrAreaIndex = gCurrentArea->index;
+        emu_state_note_area_built();
 
         if (gCurrentArea->terrainData != NULL) {
             load_area_terrain(index, gCurrentArea->terrainData, gCurrentArea->surfaceRooms,

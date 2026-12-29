@@ -22,7 +22,7 @@
 #define EMU_STATE_SLOT_COUNT 8
 
 // bump when the layout of the blob changes so old files are rejected
-#define EMU_STATE_VERSION 1u
+#define EMU_STATE_VERSION 2u
 #define EMU_STATE_MAGIC   0x53545453u // "STTS"
 
 enum EmuStateResult {
@@ -34,6 +34,12 @@ enum EmuStateResult {
     EMU_STATE_ERR_IO,
     EMU_STATE_ERR_BUSY,
 };
+
+// Call whenever an area's objects are rebuilt. States taken before the call
+// hold pointers into the old objects and are refused afterwards. Raw pointer
+// states are also refused across launches, so disk slots only load in the
+// process that wrote them.
+void emu_state_note_area_built(void);
 
 // Size in bytes of a captured state. Constant for a given build.
 u32 emu_state_get_size(void);
@@ -62,6 +68,15 @@ void emu_state_free(u8 *blob);
 
 // Slot files live in "<user path>/savestates/slotN.st"
 enum EmuStateResult emu_state_save_slot(s32 slot);
+enum EmuStateResult emu_state_load_slot(s32 slot);
+bool emu_state_slot_exists(s32 slot);
+void emu_state_delete_slot(s32 slot);
+void emu_state_slot_name(s32 slot, char *out, u32 outSize);
+
+const char *emu_state_result_string(enum EmuStateResult result);
+
+#endif // EMU_STATE_H
+save_slot(s32 slot);
 enum EmuStateResult emu_state_load_slot(s32 slot);
 bool emu_state_slot_exists(s32 slot);
 void emu_state_delete_slot(s32 slot);

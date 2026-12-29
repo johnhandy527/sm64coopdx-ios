@@ -1,6 +1,8 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
+#include <time.h>
 
 #include "types.h"
 #include "game/area.h"
@@ -32,6 +34,8 @@ struct EmuStateHeader {
     u16 numPlayers;
     u16 objectCapacity;
     u32 globalTimer;
+    u32 session;        // process that captured the state, see emu_state_session()
+    u32 areaGeneration; // which build of the current area, see emu_state_note_area_built()
 };
 
 // Everything that is not a big array lives here, in one struct, so adding a
@@ -45,8 +49,36 @@ struct EmuStateMisc {
     u32 unused1;
 };
 
+// The object list heads and the free list head point into the object pool.
+// They live outside it, so they must be saved with it or a restore leaves the
+// lists inconsistent with the restored objects.
+struct EmuStateObjectRoots {
+    struct ObjectNode lists[NUM_OBJ_LISTS];
+    struct ObjectNode freeList;
+    struct Object *marioObject;
+    struct Object *marioObjects[MAX_PLAYERS];
+};
+
 // object pool is huge, do not put it on the stack
 static struct Object sObjectScratch[OBJECT_POOL_CAPACITY];
+
+// Raw pointers in a state are only meaningful in the process and the area build
+// that produced them, so both are recorded and checked on restore.
+static u32 sSessionId = 0;
+static u32 sAreaGeneration = 0;
+
+static u32 emu_state_session(void) {
+    if (sSessionId == 0) {
+        // not cryptographic, just different between launches
+        sSessionId = (u32)time(NULL) ^ (u32)(uintptr_t)&sSessionId;
+        if (sSessionId == 0) { sSessionId = 1; }
+    }
+    return sSessionId;
+}
+
+void emu_state_note_area_built(void) {
+    sAreaGeneration++;
+}
 
 static u32 emu_state_payload_size(void) {
     u32 size = 0;
@@ -57,6 +89,7 @@ static u32 emu_state_payload_size(void) {
     size += sizeof(struct Camera);
     size += sizeof(struct HudDisplay);
     size += OBJECT_POOL_CAPACITY * sizeof(struct Object);
+    size += sizeof(struct EmuStateObjectRoots);
     size += sizeof(struct EmuStateMisc);
     return size;
 }
@@ -115,6 +148,8 @@ static void emu_state_write(u8 *blob) {
     header->numPlayers     = MAX_PLAYERS;
     header->objectCapacity = OBJECT_POOL_CAPACITY;
     header->globalTimer    = gGlobalTimer;
+    header->session        = emu_state_session();
+    header->areaGeneration = sAreaGeneration;
 
     u8 *cursor = blob + sizeof(*header);
     emu_copy_out(&cursor, gMarioStates,        MAX_PLAYERS * sizeof(struct MarioState));
@@ -129,6 +164,14 @@ static void emu_state_write(u8 *blob) {
     }
     emu_copy_out(&cursor, &gHudDisplay,        sizeof(struct HudDisplay));
     emu_copy_out(&cursor, gObjectPool,         OBJECT_POOL_CAPACITY * sizeof(struct Object));
+
+    struct EmuStateObjectRoots roots;
+    memset(&roots, 0, sizeof(roots));
+    memcpy(roots.lists, gObjectListArray, sizeof(roots.lists));
+    roots.freeList = gFreeObjectList;
+    roots.marioObject = gMarioObject;
+    memcpy(roots.marioObjects, gMarioObjects, sizeof(roots.marioObjects));
+    emu_copy_out(&cursor, &roots, sizeof(roots));
 
     struct EmuStateMisc misc;
     memset(&misc, 0, sizeof(misc));
@@ -183,6 +226,12 @@ static enum EmuStateResult emu_state_restore(const u8 *blob, u32 size, bool veri
         return EMU_STATE_ERR_WRONG_PLACE;
     }
 
+    // Same level and area is not enough: the area may have been torn down and
+    // rebuilt, or the state may come from an earlier launch with other pointers.
+    if (header->session != emu_state_session() || header->areaGeneration != sAreaGeneration) {
+        return EMU_STATE_ERR_BAD_STATE;
+    }
+
     gCurrActNum    = header->actNum;
     gCurrCourseNum = header->courseNum;
     gCurrSaveFileNum = header->saveFileNum;
@@ -204,11 +253,19 @@ static enum EmuStateResult emu_state_restore(const u8 *blob, u32 size, bool veri
     emu_copy_in(&cursor, &gHudDisplay,       sizeof(struct HudDisplay));
     emu_copy_in(&cursor, sObjectScratch,     OBJECT_POOL_CAPACITY * sizeof(struct Object));
 
+    struct EmuStateObjectRoots roots;
+    emu_copy_in(&cursor, &roots, sizeof(roots));
+
     struct EmuStateMisc misc;
     emu_copy_in(&cursor, &misc, sizeof(misc));
 
-    // commit objects
+    // commit objects and the roots that point into them
     memcpy(gObjectPool, sObjectScratch, sizeof(sObjectScratch));
+    memcpy(gObjectListArray, roots.lists, sizeof(roots.lists));
+    gObjectLists = gObjectListArray;
+    gFreeObjectList = roots.freeList;
+    gMarioObject = roots.marioObject;
+    memcpy(gMarioObjects, roots.marioObjects, sizeof(roots.marioObjects));
 
     random_set_seed(misc.rngSeed);
     gAreaUpdateCounter = misc.areaUpdateCounter;
@@ -329,6 +386,12 @@ const char *emu_state_result_string(enum EmuStateResult result) {
         case EMU_STATE_ERR_BAD_STATE:   return "STATE IS CORRUPT";
         case EMU_STATE_ERR_WRONG_PLACE: return "WRONG LEVEL OR AREA";
         case EMU_STATE_ERR_EMPTY_SLOT:  return "SLOT IS EMPTY";
+        case EMU_STATE_ERR_IO:          return "FILE ERROR";
+        case EMU_STATE_ERR_BUSY:        return "BUSY";
+        default:                        return "UNKNOWN ERROR";
+    }
+}
+  case EMU_STATE_ERR_EMPTY_SLOT:  return "SLOT IS EMPTY";
         case EMU_STATE_ERR_IO:          return "FILE ERROR";
         case EMU_STATE_ERR_BUSY:        return "BUSY";
         default:                        return "UNKNOWN ERROR";
