@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "types.h"
+#include "sm64.h"
 #include "behavior_data.h"
 #include "engine/graph_node.h"
 #include "engine/math_util.h"
