@@ -410,8 +410,9 @@ void produce_one_frame(void) {
     // 0 freezes the world (pause, rewind), more than 1 is fast forward.
     u32 iterations = emu_time_begin_frame();
     if (iterations == 0) {
-        // Keep input, touch controls and the DJUI alive while the world is frozen
-        CTX_EXTENT(CTX_GAME_LOOP, read_controller_inputs);
+        // Keep input, touch controls and the DJUI alive while the world is
+        // frozen, and draw whatever state rewind just restored
+        CTX_EXTENT(CTX_GAME_LOOP, render_frozen_frame);
     } else {
         for (u32 i = 0; i < iterations; i++) {
             CTX_EXTENT(CTX_GAME_LOOP, game_loop_one_iteration);

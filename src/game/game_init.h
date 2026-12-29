@@ -62,6 +62,7 @@ extern u32 gGlobalTimer;
 void setup_game_memory(void);
 void read_controller_inputs(void);
 void apply_controller_inputs(void);
+void render_frozen_frame(void);
 void thread5_game_loop(UNUSED void *arg);
 void clear_frame_buffer(s32 color);
 void clear_viewport(Vp *viewport, s32 color);

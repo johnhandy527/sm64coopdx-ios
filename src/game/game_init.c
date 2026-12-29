@@ -10,6 +10,7 @@
 #include "buffers/zbuffer.h"
 #include "engine/level_script.h"
 #include "game_init.h"
+#include "area.h"
 #include "main.h"
 #include "memory.h"
 #include "profiler.h"
@@ -604,6 +605,23 @@ void thread5_game_loop(UNUSED void *arg) {
     set_sound_mode(save_file_get_sound_mode());
 
     gGlobalTimer++;
+}
+
+// One rendered tick with the simulation frozen (time control pause, rewind).
+// Builds a fresh display list for the world exactly as it stands, the same way
+// level_script_execute() ends, but runs no level script and advances no timer.
+// Without it the previous display list is re-sent: DJUI input, panels, popups
+// and the touch controls are all handled from djui_render() inside
+// end_master_display_list(), so a frozen world would also freeze the menus
+// (on iOS, with no hotkeys, there is no way back out), and a rewound state
+// would never be drawn.
+void render_frozen_frame(void) {
+    config_gfx_pool();
+    read_controller_inputs();
+    init_render_image();
+    render_game();
+    end_master_display_list();
+    alloc_display_list(0);
 }
 
 void game_loop_one_iteration(void) {
