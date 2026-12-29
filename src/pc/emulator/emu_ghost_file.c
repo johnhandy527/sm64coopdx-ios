@@ -155,6 +155,9 @@ struct EmuGhostFrame *emu_ghost_file_parse(const u8 *data, u32 size, u32 *outCou
     if (header.headerSize != sizeof(struct EmuGhostFileHeader)) { return NULL; }
     if (header.fps != EMU_GHOST_FPS) { return NULL; }
     if (header.frameCount == 0) { return NULL; }
+    // bound the count by the bytes actually present before multiplying, so a
+    // huge count cannot wrap dataSize and slip past the size check
+    if (header.frameCount > (size - sizeof(header)) / sizeof(struct EmuGhostFileFrame)) { return NULL; }
 
     u32 dataSize = header.frameCount * (u32)sizeof(struct EmuGhostFileFrame);
     if (size < sizeof(header) + dataSize) { return NULL; }
