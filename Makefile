@@ -674,7 +674,9 @@ endif
 
 # thank you apple very cool
 ifeq ($(HOST_OS),Darwin)
-  CP := gcp
+  # GNU cp from coreutils when present; every copy here is plain cp -f / -r,
+  # which BSD cp handles too, so fall back instead of failing on hosts without it
+  CP := $(if $(shell command -v gcp 2>/dev/null),gcp,cp)
 else
   CP := cp
 endif
