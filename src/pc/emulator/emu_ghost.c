@@ -180,6 +180,10 @@ void emu_ghost_stop_recording(void) {
     }
 }
 
+void emu_ghost_stop_recording_no_play(void) {
+    sRecording = false;
+}
+
 bool emu_ghost_toggle_recording(void) {
     if (sRecording) {
         emu_ghost_stop_recording();
