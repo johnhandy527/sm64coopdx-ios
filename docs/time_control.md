@@ -94,6 +94,10 @@ A state is a verbatim copy of everything that lives in static storage:
 * `gHudDisplay`, the course/act/save file counters, `gGlobalTimer`, `gAreaUpdateCounter`
 * the object RNG seed (`random_get_seed` / `random_set_seed`, added for this)
 * the entire `gObjectPool[OBJECT_POOL_CAPACITY]`
+* the list roots that point into the pool from outside it: the object list
+  sentinels (`gObjectListArray`), the free list head (`gFreeObjectList`), the
+  render graph's object list head (`gObjParentGraphNode.children`) and the
+  `gMarioObject` / `gMarioObjects[]` aliases
 
 The object pool is a fixed array, so copying it verbatim keeps every internal
 pointer valid: held objects, parents, collision lists, `marioObj` and the custom

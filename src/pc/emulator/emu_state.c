@@ -12,6 +12,7 @@
 #include "game/object_list_processor.h"
 #include "game/rendering_graph_node.h"
 #include "engine/behavior_script.h"
+#include "engine/geo_layout.h"
 
 #include "pc/djui/djui.h"
 #include "pc/fs/fs.h"
@@ -45,6 +46,19 @@ struct EmuStateMisc {
     u32 unused1;
 };
 
+// The object list sentinels, the free list head and the render graph's object
+// list head all live outside gObjectPool but point into it (and the pool's own
+// links point back at them). They have to travel with the pool, or a restore
+// leaves the lists inconsistent with the restored objects: the next spawn can
+// hand out a live object, or a live object drops off every update list.
+struct EmuStateObjectRoots {
+    struct ObjectNode lists[NUM_OBJ_LISTS];
+    struct ObjectNode freeList;
+    struct GraphNode *objGraphChildren;
+    struct Object *marioObject;
+    struct Object *marioObjects[MAX_PLAYERS];
+};
+
 // object pool is huge, do not put it on the stack
 static struct Object sObjectScratch[OBJECT_POOL_CAPACITY];
 
@@ -57,6 +71,7 @@ static u32 emu_state_payload_size(void) {
     size += sizeof(struct Camera);
     size += sizeof(struct HudDisplay);
     size += OBJECT_POOL_CAPACITY * sizeof(struct Object);
+    size += sizeof(struct EmuStateObjectRoots);
     size += sizeof(struct EmuStateMisc);
     return size;
 }
@@ -129,6 +144,15 @@ static void emu_state_write(u8 *blob) {
     }
     emu_copy_out(&cursor, &gHudDisplay,        sizeof(struct HudDisplay));
     emu_copy_out(&cursor, gObjectPool,         OBJECT_POOL_CAPACITY * sizeof(struct Object));
+
+    struct EmuStateObjectRoots roots;
+    memset(&roots, 0, sizeof(roots));
+    memcpy(roots.lists, gObjectListArray, sizeof(roots.lists));
+    roots.freeList         = gFreeObjectList;
+    roots.objGraphChildren = gObjParentGraphNode.children;
+    roots.marioObject      = gMarioObject;
+    memcpy(roots.marioObjects, gMarioObjects, sizeof(roots.marioObjects));
+    emu_copy_out(&cursor, &roots, sizeof(roots));
 
     struct EmuStateMisc misc;
     memset(&misc, 0, sizeof(misc));
@@ -204,11 +228,20 @@ static enum EmuStateResult emu_state_restore(const u8 *blob, u32 size, bool veri
     emu_copy_in(&cursor, &gHudDisplay,       sizeof(struct HudDisplay));
     emu_copy_in(&cursor, sObjectScratch,     OBJECT_POOL_CAPACITY * sizeof(struct Object));
 
+    struct EmuStateObjectRoots roots;
+    emu_copy_in(&cursor, &roots, sizeof(roots));
+
     struct EmuStateMisc misc;
     emu_copy_in(&cursor, &misc, sizeof(misc));
 
-    // commit objects
+    // commit objects together with every list root that points into them
     memcpy(gObjectPool, sObjectScratch, sizeof(sObjectScratch));
+    memcpy(gObjectListArray, roots.lists, sizeof(roots.lists));
+    gObjectLists = gObjectListArray;
+    gFreeObjectList = roots.freeList;
+    gObjParentGraphNode.children = roots.objGraphChildren;
+    gMarioObject = roots.marioObject;
+    memcpy(gMarioObjects, roots.marioObjects, sizeof(roots.marioObjects));
 
     random_set_seed(misc.rngSeed);
     gAreaUpdateCounter = misc.areaUpdateCounter;

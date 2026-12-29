@@ -22,7 +22,7 @@
 #define EMU_STATE_SLOT_COUNT 8
 
 // bump when the layout of the blob changes so old files are rejected
-#define EMU_STATE_VERSION 1u
+#define EMU_STATE_VERSION 2u
 #define EMU_STATE_MAGIC   0x53545453u // "STTS"
 
 enum EmuStateResult {
