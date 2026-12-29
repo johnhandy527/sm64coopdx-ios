@@ -55,6 +55,8 @@ struct EmuGhostTrack {
 bool emu_ghost_start_recording(void);
 bool emu_ghost_start_recording_limit(u32 maxFrames);
 void emu_ghost_stop_recording(void);
+// Ends a recording and keeps it, without starting playback.
+void emu_ghost_stop_recording_no_play(void);
 bool emu_ghost_toggle_recording(void);
 bool emu_ghost_is_recording(void);
 u32  emu_ghost_record_frame(void);

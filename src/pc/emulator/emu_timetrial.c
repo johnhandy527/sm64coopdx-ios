@@ -7,6 +7,7 @@
 #include "game/level_update.h"
 #include "game/mario.h"
 #include "game/area.h"
+#include "sm64.h"
 
 #include "pc/configfile.h"
 #include "pc/djui/djui.h"
@@ -37,6 +38,7 @@ static s16 sDevArea = -1;
 static u32 sFinishedAt = 0;
 
 static bool sBestLoaded = false;
+static bool sBestDirty = false;
 static struct EmuTimeTrialBest sBest[TT_BEST_MAX_ENTRIES];
 static u32 sBestCount = 0;
 
@@ -48,14 +50,19 @@ static void tt_popup(const char *message) {
  // best times   //
 //////////////////
 
-static void tt_best_dir(char *out, u32 outSize) {
-    snprintf(out, outSize, "%stimetrial", fs_get_write_path(""));
-}
+// Paths live in static buffers: these run inside the game frame, and three
+// 4 KB path arrays on the stack per call is more than this code needs.
+static char sBestDirPath[SYS_MAX_PATH];
+static char sBestFilePath[SYS_MAX_PATH];
+static char sBestTmpPath[SYS_MAX_PATH];
 
-static void tt_best_path(char *out, u32 outSize) {
-    char dir[SYS_MAX_PATH];
-    tt_best_dir(dir, sizeof(dir));
-    snprintf(out, outSize, "%s/best.txt", dir);
+static bool tt_best_paths(void) {
+    const char *root = fs_get_write_path("");
+    if (root == NULL || root[0] == '\0') { return false; }
+    if (snprintf(sBestDirPath, sizeof(sBestDirPath), "%stimetrial", root) >= (int)sizeof(sBestDirPath)) { return false; }
+    if (snprintf(sBestFilePath, sizeof(sBestFilePath), "%s/best.txt", sBestDirPath) >= (int)sizeof(sBestFilePath)) { return false; }
+    if (snprintf(sBestTmpPath, sizeof(sBestTmpPath), "%s/best.txt.tmp", sBestDirPath) >= (int)sizeof(sBestTmpPath)) { return false; }
+    return true;
 }
 
 static void tt_best_load(void) {
@@ -63,10 +70,9 @@ static void tt_best_load(void) {
     sBestLoaded = true;
     sBestCount = 0;
 
-    char path[SYS_MAX_PATH];
-    tt_best_path(path, sizeof(path));
+    if (!tt_best_paths()) { return; }
 
-    FILE *f = fopen(path, "r");
+    FILE *f = fopen(sBestFilePath, "r");
     if (f == NULL) { return; }
 
     char line[128];
@@ -74,7 +80,7 @@ static void tt_best_load(void) {
         int level = 0, area = 0;
         unsigned int frames = 0;
         if (sscanf(line, "%d %d %u", &level, &area, &frames) != 3) { continue; }
-        if (frames == 0) { continue; }
+        if (frames == 0 || frames > TT_MAX_RUN_FRAMES) { continue; }
         sBest[sBestCount].levelNum = (s16)level;
         sBest[sBestCount].areaIndex = (s16)area;
         sBest[sBestCount].frames = frames;
@@ -83,20 +89,27 @@ static void tt_best_load(void) {
     fclose(f);
 }
 
+// Writes best.txt. Never called from the star frame itself: a finish only
+// marks the table dirty, and tt_best_flush() writes it once the star dance
+// is over. The file is written to a temp name and renamed over the old one,
+// so an interrupted write cannot leave a half file that breaks the next load.
 static void tt_best_save(void) {
-    char dir[SYS_MAX_PATH];
-    tt_best_dir(dir, sizeof(dir));
-    fs_sys_mkdir(dir);
+    sBestDirty = false;
+    if (!tt_best_paths()) { return; }
+    if (!fs_sys_dir_exists(sBestDirPath)) { fs_sys_mkdir(sBestDirPath); }
 
-    char path[SYS_MAX_PATH];
-    tt_best_path(path, sizeof(path));
-
-    FILE *f = fopen(path, "w");
+    FILE *f = fopen(sBestTmpPath, "w");
     if (f == NULL) { return; }
-    for (u32 i = 0; i < sBestCount; i++) {
+    u32 count = (sBestCount > TT_BEST_MAX_ENTRIES) ? TT_BEST_MAX_ENTRIES : sBestCount;
+    for (u32 i = 0; i < count; i++) {
         fprintf(f, "%d %d %u\n", (int)sBest[i].levelNum, (int)sBest[i].areaIndex, (unsigned int)sBest[i].frames);
     }
-    fclose(f);
+    if (fclose(f) != 0) { remove(sBestTmpPath); return; }
+    if (rename(sBestTmpPath, sBestFilePath) != 0) { remove(sBestTmpPath); }
+}
+
+static void tt_best_flush(void) {
+    if (sBestDirty) { tt_best_save(); }
 }
 
 static struct EmuTimeTrialBest *tt_best_for(s16 levelNum, s16 areaIndex) {
@@ -117,7 +130,7 @@ static bool tt_best_submit(s16 levelNum, s16 areaIndex, u32 frames) {
     if (best != NULL) {
         if (frames >= best->frames) { return false; }
         best->frames = frames;
-        tt_best_save();
+        sBestDirty = true;
         return true;
     }
 
@@ -126,7 +139,7 @@ static bool tt_best_submit(s16 levelNum, s16 areaIndex, u32 frames) {
     sBest[sBestCount].areaIndex = areaIndex;
     sBest[sBestCount].frames = frames;
     sBestCount++;
-    tt_best_save();
+    sBestDirty = true;
     return true;
 }
 
@@ -160,6 +173,7 @@ bool emu_time_trial_has_dev_ghost(void) { return emu_dev_ghost_available(); }
 u32 emu_time_trial_dev_total_frames(void) { return emu_dev_ghost_total_frames(); }
 
 void emu_time_trial_clear(void) {
+    tt_best_flush();
     sState = EMU_TT_IDLE;
     sRunFrames = 0;
     sDeltaFrames = 0;
@@ -232,8 +246,11 @@ static void tt_finish(void) {
     u32 frames = sRunFrames;
     bool isBest = tt_best_submit(sRunLevel, sRunArea, frames);
 
-    // the recorded run becomes the local ghost, so it can be raced right away
-    emu_ghost_stop_recording();
+    // Keep the recorded run as the local ghost, but do not start drawing it
+    // here: this runs on the star frame, mid star dance, and spawning a second
+    // Mario-geo object then is the other thing that can take the game down.
+    // Ghost On/Off (or the next run) plays it.
+    emu_ghost_stop_recording_no_play();
     emu_dev_ghost_hide();
 
     sState = EMU_TT_FINISHED;
@@ -273,6 +290,14 @@ static bool tt_first_input(void) {
 
 void emu_time_trial_tick(void) {
     if (sState == EMU_TT_IDLE || sState == EMU_TT_FINISHED) {
+        // write a new best once the star dance is over (or the level is gone)
+        if (sBestDirty) {
+            struct MarioState *m = &gMarioStates[0];
+            bool dancing = (m->marioObj != NULL)
+                && (m->action == ACT_STAR_DANCE_EXIT || m->action == ACT_STAR_DANCE_NO_EXIT
+                    || m->action == ACT_STAR_DANCE_WATER || m->action == ACT_FALL_AFTER_STAR_GRAB);
+            if (!dancing || (gGlobalTimer - sFinishedAt) > 300) { tt_best_flush(); }
+        }
         // the result stays on the indicator for a few seconds, then the mode
         // goes quiet again
         if (sState == EMU_TT_FINISHED && (gGlobalTimer - sFinishedAt) > 150) {
