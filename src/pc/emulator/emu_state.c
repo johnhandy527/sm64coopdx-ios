@@ -88,6 +88,10 @@ void emu_state_note_area_built(void) {
     sAreaGeneration++;
 }
 
+u32 emu_state_area_generation(void) {
+    return sAreaGeneration;
+}
+
 static u32 emu_state_payload_size(void) {
     u32 size = 0;
     size += MAX_PLAYERS * sizeof(struct MarioState);

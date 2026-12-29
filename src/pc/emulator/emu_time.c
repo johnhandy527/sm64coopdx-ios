@@ -38,6 +38,7 @@ static u32 sRewindCursor = 0; // 0 == newest
 static u32 sRewindBytes = 0;
 static s16 sRewindLevel = -1;
 static s16 sRewindArea = -1;
+static u32 sRewindGeneration = 0; // emu_state_area_generation() of the entries
 
 static u8 *sRewindFull = NULL;    // full state at the cursor
 static u8 *sRewindScratch = NULL; // decode target
@@ -202,17 +203,20 @@ static void emu_rewind_push(u8 *state, u32 size) {
         sRewindCursor = 0;
         sRewindLevel = gCurrLevelNum;
         sRewindArea = gCurrAreaIndex;
+        sRewindGeneration = emu_state_area_generation();
         return; // first entry, nothing to diff against yet
     }
 
-    if (sRewindLevel != gCurrLevelNum || sRewindArea != gCurrAreaIndex) {
-        // geometry pointers are invalid across areas, drop everything
+    if (sRewindLevel != gCurrLevelNum || sRewindArea != gCurrAreaIndex
+            || sRewindGeneration != emu_state_area_generation()) {
+        // geometry pointers are invalid across areas and across rebuilds of one, drop everything
         emu_rewind_free_all();
         memcpy(sRewindFull, state, size);
         sRewindCount = 1;
         sRewindCursor = 0;
         sRewindLevel = gCurrLevelNum;
         sRewindArea = gCurrAreaIndex;
+        sRewindGeneration = emu_state_area_generation();
         return;
     }
 
@@ -268,6 +272,7 @@ static void emu_rewind_push(u8 *state, u32 size) {
 
     sRewindLevel = gCurrLevelNum;
     sRewindArea = gCurrAreaIndex;
+    sRewindGeneration = emu_state_area_generation();
 
     emu_rewind_trim_budget();
 }
@@ -422,6 +427,7 @@ void emu_time_end_frame(void) {
     if (sRewindLevel < 0) {
         sRewindLevel = gCurrLevelNum;
         sRewindArea = gCurrAreaIndex;
+        sRewindGeneration = emu_state_area_generation();
     }
 
     u32 size = 0;

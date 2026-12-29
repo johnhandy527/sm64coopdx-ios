@@ -42,6 +42,11 @@ enum EmuStateResult {
 // wrote it.
 void emu_state_note_area_built(void);
 
+// Which build of the current area this is. Changes on every area (re)build, so
+// anything holding pointers into the area, such as the rewind ring, can tell
+// that its entries went stale.
+u32 emu_state_area_generation(void);
+
 // Size in bytes of a captured state. Constant for a given build.
 u32 emu_state_get_size(void);
 

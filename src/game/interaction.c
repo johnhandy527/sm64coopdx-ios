@@ -993,7 +993,8 @@ u32 interact_star_or_key(struct MarioState *m, UNUSED u32 interactType, struct O
         if (m == &gMarioStates[0]) {
             // sync the star collection
             network_send_collect_star(o, m->numCoins, starIndex);
-            emu_time_trial_note_star_collected();
+            // a Bowser key is not a star: it must not finish a time trial early
+            if (!gLastCollectedStarOrKey) { emu_time_trial_note_star_collected(); }
         }
         save_file_collect_star_or_key(m->numCoins, starIndex, 0);
 
