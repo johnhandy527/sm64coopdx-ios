@@ -4,7 +4,7 @@ set -e
 # SM64CoopDX iOS Build Script
 # Requires: macOS, Xcode + iOS SDK, CMake, make
 
-BUILD_DIR="build-ios"
+BUILD_ROOT="build-ios"
 CONFIG="Release"
 IPA_NAME="sm64coopdx.ipa"
 # SDL2 is not vendored (lib/SDL2-source is gitignored); CMake add_subdirectory()s it,
@@ -61,6 +61,12 @@ preflight() {
             echo "found:     iOS SDK ($(xcrun --sdk iphoneos --show-sdk-path))"
         else
             echo "missing:   iOS SDK — install Xcode and run xcodebuild -downloadPlatform iOS"
+            FAILED=1
+        fi
+        if xcrun --sdk iphonesimulator --show-sdk-path &> /dev/null; then
+            echo "found:     iOS Simulator SDK ($(xcrun --sdk iphonesimulator --show-sdk-path))"
+        else
+            echo "missing:   iOS Simulator SDK — install Xcode and run xcodebuild -downloadPlatform iOS"
             FAILED=1
         fi
     else
@@ -157,54 +163,76 @@ desktop() {
 }
 
 # ---- Generate Xcode project ----
-ensure_sdl2_source() {
-    if [ -d "$SDL2_SRC/src" ]; then
-        echo "==> SDL2 source already present at $SDL2_SRC"
-        return
-    fi
-    echo "==> Fetching SDL2 $SDL2_TAG into $SDL2_SRC..."
-    rm -rf "$SDL2_SRC"
-    git clone --depth 1 --branch "$SDL2_TAG" https://github.com/libsdl-org/SDL "$SDL2_SRC"
+# ---- SDL2 source ----
+# Pinned in scripts/fetch-sdl2.sh (release-2.32.10).
+fetch_sdl2() {
+    ./scripts/fetch-sdl2.sh
 }
 
+# $1 = device | simulator
 generate() {
-    ensure_sdl2_source
-    echo "==> Generating Xcode project (version $APP_VERSION)..."
-    cmake -B "$BUILD_DIR" -G Xcode \
+    local platform="${1:-device}"
+    local build_dir sdk
+    if [ "$platform" = "simulator" ]; then
+        build_dir="$BUILD_ROOT/simulator"
+        sdk="iphonesimulator"
+    else
+        build_dir="$BUILD_ROOT/device"
+        sdk="iphoneos"
+    fi
+
+    fetch_sdl2
+    echo "==> Generating Xcode project for $platform (version $APP_VERSION)..."
+    cmake -B "$build_dir" -G Xcode \
         -DCMAKE_SYSTEM_NAME=iOS \
+        -DCMAKE_OSX_SYSROOT="$sdk" \
         -DCMAKE_OSX_ARCHITECTURES=arm64 \
         -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
         -DIOS_MARKETING_VERSION="$APP_VERSION"
-    echo "==> Xcode project generated at $BUILD_DIR/"
+    echo "==> Xcode project generated at $build_dir/"
 }
 
 # ---- Build ----
+# $1 = device | simulator
 build() {
+    local platform="${1:-device}"
+    local build_dir config_dir destination
+    if [ "$platform" = "simulator" ]; then
+        build_dir="$BUILD_ROOT/simulator"
+        config_dir="Release-iphonesimulator"
+        destination="generic/platform=iOS Simulator"
+    else
+        build_dir="$BUILD_ROOT/device"
+        config_dir="Release-iphoneos"
+        destination="generic/platform=iOS"
+    fi
+
     # Always regenerate: cmake reconfigure is cheap (~0.1s, not a recompile) and ensures
     # version changes and edits to platform/ios/Info.plist propagate into the Xcode project.
-    # A stale build-ios/ cache previously pinned an old MARKETING_VERSION and a broken plist.
-    generate
+    generate "$platform"
 
-    echo "==> Building ($CONFIG, version $APP_VERSION)..."
-    cmake --build "$BUILD_DIR" --config "$CONFIG" -- CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$APP_VERSION"
-    echo "==> Build succeeded."
+    echo "==> Building $platform ($CONFIG, version $APP_VERSION)..."
+    cmake --build "$build_dir" --config "$CONFIG" -- \
+        -destination "$destination" \
+        CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$APP_VERSION"
+    echo "==> Build succeeded: $build_dir/$config_dir/sm64coopdx.app"
 }
 
 # ---- Clean ----
 clean() {
-    if [ -d "$BUILD_DIR" ]; then
+    if [ -d "$BUILD_ROOT" ]; then
         echo "==> Cleaning..."
-        cmake --build "$BUILD_DIR" --config "$CONFIG" --target clean -- CODE_SIGNING_ALLOWED=NO
+        rm -rf "$BUILD_ROOT"
         echo "==> Clean done."
     fi
 }
 
 # ---- Package IPA ----
 ipa() {
-    APP_PATH="$BUILD_DIR/$CONFIG-iphoneos/sm64coopdx.app"
+    APP_PATH="$BUILD_ROOT/device/$CONFIG-iphoneos/sm64coopdx.app"
 
     if [ ! -d "$APP_PATH" ]; then
-        echo "Error: App bundle not found. Run './build_ios.sh build' first."
+        echo "Error: App bundle not found. Run './build_ios.sh build device' first."
         exit 1
     fi
 
@@ -220,27 +248,38 @@ ipa() {
     echo "==> Created $IPA_NAME ($(du -h "$OUT_DIR/$IPA_NAME" | cut -f1), $(wc -c < "$OUT_DIR/$IPA_NAME" | tr -d ' ') bytes)"
 }
 
+# ---- Dependencies ----
+deps() {
+    ./scripts/build-ios-deps.sh "${1:-all}"
+}
+
 # ---- Full pipeline ----
 all() {
     check_prerequisites
     desktop
-    clean
-    build
+    if [ ! -f "lib/lua/ios-sim/liblua53.a" ] || [ ! -f "lib/coopnet/ios-sim/libcoopnet.a" ] || [ ! -f "lib/coopnet/ios-sim/libjuice.a" ]; then
+        echo "==> Simulator dependency slices missing; building them..."
+        deps simulator
+    fi
+    build device
+    build simulator
     ipa
 }
 
 # ---- Usage ----
 usage() {
-    echo "Usage: ./build_ios.sh <command>"
+    echo "Usage: ./build_ios.sh <command> [device|simulator]"
     echo ""
     echo "Commands:"
-    echo "  generate    Generate Xcode project"
-    echo "  build       Build the app (Release)"
-    echo "  clean       Clean build artifacts"
-    echo "  ipa         Package .app into .ipa for sideloading"
-    echo "  desktop     Build native desktop (macOS) .app bundle at build/us_pc/sm64coopdx.app"
-    echo "  all         Full pipeline: build assets + clean + build iOS + package IPA"
-    echo "  preflight   Report missing prerequisites without building anything"
+    echo "  fetch              Fetch pinned SDL2 2.32.10 source into lib/SDL2-source"
+    echo "  deps [target]      Rebuild Lua/CoopNet/libjuice for device/simulator/all"
+    echo "  generate [target]  Generate Xcode project (default: device)"
+    echo "  build [target]     Build the app (default: device; simulator for arm64 sim)"
+    echo "  clean              Clean build artifacts"
+    echo "  ipa                Package device .app into .ipa for sideloading"
+    echo "  desktop            Build native desktop (macOS) .app bundle at build/us_pc/sm64coopdx.app"
+    echo "  all                Full pipeline: desktop assets + device + simulator + IPA"
+    echo "  preflight          Report missing prerequisites without building anything"
     echo ""
     echo "Prerequisites:"
     echo "  - macOS with Xcode and iOS SDK installed"
@@ -249,12 +288,15 @@ usage() {
 
 # ---- Entry point ----
 case "${1:-}" in
-    generate)       check_prerequisites; generate ;;
-    build)          check_prerequisites; build ;;
+    fetch)          fetch_sdl2 ;;
+    deps)           deps "${2:-all}" ;;
+    generate)       check_prerequisites; generate "${2:-device}" ;;
+    build)          check_prerequisites; build "${2:-device}" ;;
     clean)          clean ;;
     ipa)            ipa ;;
     desktop)        check_prerequisites; desktop ;;
     all)            all ;;
     preflight)      preflight ;;
+    help|-h|--help) usage ;;
     *)              all ;;
 esac
