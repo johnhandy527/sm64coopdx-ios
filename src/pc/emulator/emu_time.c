@@ -546,6 +546,7 @@ void emu_time_set_slot(s32 slot) {
 }
 
 void emu_time_savestate(void) {
+    if (!emu_time_check_allowed()) { return; }
     enum EmuStateResult result = emu_state_save_slot(sSlot);
     char message[128];
     if (result == EMU_STATE_OK) {
@@ -558,6 +559,10 @@ void emu_time_savestate(void) {
 }
 
 void emu_time_loadstate(void) {
+    // Loading rewrites every Mario state, the synced object pool and the timers
+    // on this client only, so the session would desync like any other time
+    // control action. Both the panel button and the hotkey land here.
+    if (!emu_time_check_allowed()) { return; }
     enum EmuStateResult result = emu_state_load_slot(sSlot);
     char message[128];
     if (result == EMU_STATE_OK) {
