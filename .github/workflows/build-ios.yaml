@@ -121,7 +121,12 @@ jobs:
             echo "::error::Homebrew is required. On a self-hosted Mac install it first, then: brew install cmake pkg-config glew sdl2 gh"
             exit 1
           }
-          brew install pkg-config glew sdl2
+          # don't let brew upgrade preinstalled formulae: on Intel images there are
+          # no bottles, so an upgrade rebuilds cmake from source (~35 minutes)
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+          for f in pkg-config glew sdl2; do
+            brew list --versions "$f" >/dev/null 2>&1 || brew install "$f"
+          done
           cmake --version
 
       - name: Provide the base ROM
@@ -133,6 +138,11 @@ jobs:
           ROM_TOKEN: ${{ secrets.BASEROM_US_Z64_TOKEN }}
           ROM_SHA1: ${{ secrets.BASEROM_US_Z64_SHA1 }}
         run: |
+          # secrets pasted into the GitHub form often carry a stray space or
+          # newline, which curl rejects as a malformed URL (exit 3)
+          ROM_URL="$(printf '%s' "${ROM_URL:-}" | tr -d '[:space:]')"
+          ROM_TOKEN="$(printf '%s' "${ROM_TOKEN:-}" | tr -d '[:space:]')"
+          ROM_SHA1="$(printf '%s' "${ROM_SHA1:-}" | tr -d '[:space:]' | tr 'A-F' 'a-f')"
           if [ -z "${ROM_URL:-}" ]; then
             echo "::error::BASEROM_US_Z64_URL is not set. Secrets are limited to 48 KB, so the 8 MiB ROM cannot be stored as a secret itself: set BASEROM_US_Z64_URL to an https URL serving your own dump, plus BASEROM_US_Z64_TOKEN if that source is private."
             exit 1
