@@ -29,7 +29,7 @@ static enum EmuTimeTrialState sState = EMU_TT_IDLE;
 static u32 sRunFrames = 0;
 static s32 sDeltaFrames = 0;
 static u32 sDeltaHint = 0;
-static s16 sStartStars = 0;
+static bool sStarCollected = false;
 static s16 sRunLevel = -1;
 static s16 sRunArea = -1;
 static s16 sDevLevel = -1;
@@ -186,7 +186,7 @@ bool emu_time_trial_start(void) {
     sRunFrames = 0;
     sDeltaFrames = 0;
     sDeltaHint = 0;
-    sStartStars = (s16)gMarioStates[0].numStars;
+    sStarCollected = false;
     sRunLevel = gCurrLevelNum;
     sRunArea = gCurrAreaIndex;
 
@@ -257,6 +257,12 @@ static void tt_finish(void) {
  // ticking //
 /////////////
 
+void emu_time_trial_note_star_collected(void) {
+    // the star interaction runs even for a star already in the save, so this is
+    // the only reliable signal that the player reached one during the run
+    if (sState == EMU_TT_RUNNING) { sStarCollected = true; }
+}
+
 static bool tt_first_input(void) {
     OSContPad *pad = &gControllerPads[0];
     if (pad->button != 0) { return true; }
@@ -286,7 +292,7 @@ void emu_time_trial_tick(void) {
 
     // leaving the level or the area ends the run, and a death cancels it
     if (gCurrLevelNum != sRunLevel || gCurrAreaIndex != sRunArea) {
-        if (sState == EMU_TT_RUNNING && gMarioStates[0].numStars > sStartStars) {
+        if (sState == EMU_TT_RUNNING && sStarCollected) {
             tt_finish();
         } else {
             emu_time_trial_cancel();
@@ -317,7 +323,7 @@ void emu_time_trial_tick(void) {
         sDeltaFrames = (s32)sRunFrames - (s32)(sDeltaHint + 1);
     }
 
-    if (gMarioStates[0].numStars > sStartStars) {
+    if (sStarCollected) {
         tt_finish();
     }
 }
