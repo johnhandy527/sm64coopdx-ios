@@ -24,6 +24,7 @@
 #include "pc/djui/djui.h"
 #include "pc/djui/djui_panel_pause.h"
 #include "pc/emulator/emu_ghost.h"
+#include "pc/emulator/emu_dev_race.h"
 #include "pc/emulator/emu_rollback.h"
 #include "pc/emulator/emu_timetrial.h"
 #include "rumble_init.h"
@@ -651,6 +652,9 @@ void game_loop_one_iteration(void) {
 
     // time trial: timer, dev ghost pacing and the finish check
     emu_time_trial_tick();
+
+    // casual dev-ghost race: keep playback tied to the current course
+    emu_dev_race_tick();
 
     // rollback: remember this frame's world and pad
     emu_rollback_frame_end();

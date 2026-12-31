@@ -190,12 +190,19 @@ struct EmuGhostFrame *emu_ghost_file_parse(const u8 *data, u32 size, u32 *outCou
         out->animInfo.animFrameAccelAssist = (s32)in->animFrame << 16;
         out->animInfo.animAccel = 0;
 
-        // a neutral body state: normal cap, no special eyes or hands. The file
-        // format is a position track, not a full pose archive.
+        // A neutral body state: normal cap, no special eyes or hands, and the
+        // same default lighting as a freshly spawned Mario. The file format is
+        // a position track, not a full pose archive.
         out->body.capState = 0;
         out->body.eyeState = 0;
         out->body.handState = 0;
         out->body.modelState = 0;
+        out->body.shadeR = 127;
+        out->body.shadeG = 127;
+        out->body.shadeB = 127;
+        out->body.lightR = 255;
+        out->body.lightG = 255;
+        out->body.lightB = 255;
     }
 
     if (outCount != NULL) { *outCount = header.frameCount; }

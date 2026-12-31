@@ -3,10 +3,27 @@
 Time trial mode races you against a **developer ghost** for the course, then
 stores your best time and lets you keep the run as a ghost of your own.
 
-Start it from **Time Control → Start Time Trial** (hotkey F3 by default), or with
-the `key_time_trial` binding.
+Start it from **Time Control → Settings → Start Time Trial** (hotkey F3 by
+default), or with the `key_time_trial` binding.
 
-## How a run works
+## Casual Race Dev Ghost
+
+**Time Control → Settings → Race Dev Ghost** (F13 by default, or the
+`key_time_race` binding) starts a separate, casual race against the same disk or
+built-in developer ghost. It loads and plays the ghost
+immediately, draws it translucent red, and loops it until you press **Stop Race
+Dev Ghost** or leave the course. It does not arm a timer, record your run, submit
+a best time, or finish when you collect a star. The HUD shows the ghost playback
+position as `RACE frame/count`, not a time-trial clock.
+
+Races are single-player like the other time controls. Time trial and a casual
+race share the single developer-ghost slot: starting time trial hides the casual
+race, and starting a casual race while a time trial is active asks you to cancel
+the time trial first. If the course has no ghost yet, the button reports that;
+use **Save Dev Ghost** after recording a run or bake a real `.ghost` file as
+described below.
+
+## How a time trial works
 
 1. **Start Time Trial** loads the developer ghost for the current level and area,
    remembers your star count and starts recording you.
@@ -84,7 +101,8 @@ still works — it times you, stores your best and records your run.
 | File | Purpose |
 |------|---------|
 | `src/pc/emulator/emu_timetrial.c` | run state machine, timer, best times, pace delta |
-| `src/pc/emulator/emu_ghost.c` | the two ghost instances (local + developer) and their objects |
+| `src/pc/emulator/emu_dev_race.c` | standalone casual race lifecycle and HUD status |
+| `src/pc/emulator/emu_ghost.c` | the two ghost instances (local + developer), objects, and the developer ghost's red palette |
 | `src/pc/emulator/emu_ghost_file.c` | `.ghost` read/write and animation resolution |
 | `src/pc/emulator/emu_dev_ghosts.c` | disk/binary lookup, generated table, saving a run |
 | `tools/ghost_pack.py` | pack and inspect ghost files |
@@ -94,8 +112,8 @@ still works — it times you, stores your best and records your run.
 
 * **Ghosts are visual only.** They have no collision, hitboxes or interactions,
   by design (see `emu_ghost.c`), so a ghost can never push you or collect items.
-* **Time trial is single player.** It refuses to start while a network session is
-  active, the same rule the rest of the time controls use.
+* **Time trial and casual races are single player.** They refuse to start while
+  a network session is active, the same rule the rest of the time controls use.
 * **The run ends on a star, not on a level exit.** Course exit / castle star
   doors are not timed.
 * **File ghosts are approximated.** They reproduce position, heading and

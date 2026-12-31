@@ -4,7 +4,7 @@
 #include <PR/ultratypes.h>
 #include <stdbool.h>
 
-// Developer ghosts: the runs time trial races against.
+// Developer ghosts: the runs time trial and casual races race against.
 //
 // Two sources, in this order:
 //   1. "<write path>/ghosts/dev_<level>_<area>.ghost" on disk, which is where a

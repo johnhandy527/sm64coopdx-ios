@@ -47,6 +47,14 @@ struct EmuGhostInstance {
 static struct EmuGhostInstance sLocal = { .levelNum = -1, .areaIndex = -1, .behParams = EMU_GHOST_BEHPARAM };
 static struct EmuGhostInstance sDev   = { .levelNum = -1, .areaIndex = -1, .behParams = EMU_DEV_GHOST_BEHPARAM };
 
+// Developer ghosts are drawn red without changing any NetworkPlayer palette.
+// Keeping this separate from the player palette is important: both ghosts use
+// Mario's shared geo graph and can be visible in the same frame.
+static const struct PlayerPalette sDevGhostPalette =
+//  Overalls   Shirt      Gloves     Shoes      Hair       Skin       Cap        Emblem
+{ { { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 },
+    { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 } } };
+
 static u32 sTargetFrames = EMU_GHOST_FPS * EMU_GHOST_DEFAULT_SECONDS;
 static bool sRecording = false;
 
@@ -499,6 +507,11 @@ static struct EmuGhostInstance *ghost_instance_for(struct Object *obj) {
     if (sLocal.obj != NULL && obj == sLocal.obj) { return &sLocal; }
     if (sDev.obj != NULL && obj == sDev.obj) { return &sDev; }
     return NULL;
+}
+
+const struct PlayerPalette *emu_ghost_player_palette_for(struct Object *obj) {
+    struct EmuGhostInstance *inst = ghost_instance_for(obj);
+    return (inst == &sDev) ? &sDevGhostPalette : NULL;
 }
 
 struct MarioBodyState *emu_ghost_body_state_for(struct Object *obj) {
