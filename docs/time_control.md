@@ -39,6 +39,7 @@ The panel gives you one button per action:
 | Step One Frame | freezes the world and advances exactly one frame |
 | Record Ghost | records you for 3 minutes, then plays it back as a ghost |
 | Ghost On / Off | shows or hides the ghost |
+| Settings → Race Dev Ghost | starts or stops a casual race against the course's red developer ghost, without a timer or best-time submission |
 | Settings | slot, speeds, rewind budget, snapshot rate, ghost length, HUD indicator, hotkeys |
 
 `Settings -> Hotkeys` lets you bind each action to a keyboard key or a controller
@@ -62,6 +63,7 @@ It can be turned off with `Settings -> Show Time Indicator`.
 | Step One Frame | F11 |
 | Record | F12 |
 | Play Recording | F4 |
+| Race Dev Ghost | F13 |
 
 Hotkeys work over the game, the pause menu and chat (chat is excluded so typing
 does not trigger them). They are matched on the raw scancode, so they do not steal
@@ -193,15 +195,18 @@ transform:
 * `modelState` is forced to `0x100 | 0x98`, which puts the model on the
   transparent layer at ~60% alpha, so the ghost reads as a ghost and never looks
   like a real player.
+* The developer ghost uses an object-scoped red palette in the Mario colour
+  callbacks. The live player and the local ghost keep their normal palettes,
+  even when both ghosts are visible together.
 
 The ghost is a real object, so it is part of a save state and shows up correctly
 after a load state or a rewind. It has no hitbox, no collision, no interactions
 and no network sync.
 
-Known cosmetic gaps: the torso/head tilt nodes and the player colour node look up
-the body state by player index rather than through the accessor, so those two
-details follow the live player instead of the recording. The cap, eyes, hands,
-wings and shading do follow the recording.
+Known cosmetic gap: the torso/head tilt nodes still look up the body state by
+player index rather than through the accessor, so those details follow the live
+player instead of the recording. The colour callbacks use the ghost body-state
+accessor, and the cap, eyes, hands, wings and shading follow the recording.
 
 The recording is dropped if the level or area changes, because the recorded
 positions are only meaningful in the geometry they were taken in.
@@ -217,6 +222,7 @@ document: [dev_ghosts.md](dev_ghosts.md).
 ```
 key_time_save / key_time_load / key_time_rewind / key_time_fast_forward
 key_time_slow / key_time_pause / key_time_step / key_time_record / key_time_play
+key_time_trial / key_time_race
 time_fast_forward_speed   2..16   (game iterations per tick)
 time_slow_speed           2..16   (1/N game speed)
 time_rewind_memory_mb     8..512  (rewind ring budget)

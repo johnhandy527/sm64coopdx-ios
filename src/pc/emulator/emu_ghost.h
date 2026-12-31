@@ -5,6 +5,7 @@
 #include <stdbool.h>
 
 #include "types.h"
+#include "game/player_palette.h"
 
 // Ghost recording and playback.
 //
@@ -17,8 +18,8 @@
 //
 // There are two independent ghosts:
 //   - the local ghost, which is the thing Record Ghost records, and
-//   - the developer ghost, which time trial loads from a file (or from the
-//     ghosts baked into the binary by tools/ghost_pack.py)
+//   - the developer ghost, which time trial or a casual race loads from a file
+//     (or from the ghosts baked into the binary by tools/ghost_pack.py)
 // Both can be visible at once, which is what a race against a dev ghost is.
 
 #define EMU_GHOST_FPS 30
@@ -107,6 +108,11 @@ void emu_ghost_tick(void);
 // Render hooks, called from the Mario geo callbacks.
 struct MarioBodyState *emu_ghost_body_state_for(struct Object *obj);
 struct MarioState *emu_ghost_mario_state_for(struct Object *obj);
+
+// Palette for a ghost being rendered. The developer ghost has its own red
+// palette; NULL means that the normal player palette should be used. This is
+// object-scoped so neither the live player nor the local ghost is recolored.
+const struct PlayerPalette *emu_ghost_player_palette_for(struct Object *obj);
 
 // One line status for the HUD, empty when idle.
 void emu_ghost_status(char *out, u32 outSize);

@@ -6,6 +6,7 @@
 #include "pc/pc_main.h"
 #include "pc/emulator/emu_state.h"
 #include "pc/emulator/emu_ghost.h"
+#include "pc/emulator/emu_dev_race.h"
 #include "pc/emulator/emu_rollback.h"
 #include "pc/emulator/emu_timetrial.h"
 #include "pc/emulator/emu_dev_ghosts.h"
@@ -122,6 +123,10 @@ static void djui_panel_time_control_time_trial(UNUSED struct DjuiBase* caller) {
     emu_time_trial_toggle();
 }
 
+static void djui_panel_time_control_race_dev_ghost(UNUSED struct DjuiBase* caller) {
+    emu_dev_race_toggle();
+}
+
 static void djui_panel_time_control_save_dev_ghost(UNUSED struct DjuiBase* caller) {
     emu_time_trial_save_dev_ghost();
 }
@@ -183,6 +188,8 @@ static void djui_panel_time_control_settings_create(struct DjuiBase* caller) {
     {
         const char *label = emu_time_trial_is_active() ? DLANG(TIME, TT_STOP) : DLANG(TIME, TT_START);
         djui_button_create(body, label, DJUI_BUTTON_STYLE_NORMAL, djui_panel_time_control_time_trial);
+        const char *raceLabel = emu_dev_race_is_active() ? DLANG(TIME, RACE_STOP) : DLANG(TIME, RACE_START);
+        djui_button_create(body, raceLabel, DJUI_BUTTON_STYLE_NORMAL, djui_panel_time_control_race_dev_ghost);
         djui_button_create(body, DLANG(TIME, TT_SAVE_DEV_GHOST), DJUI_BUTTON_STYLE_NORMAL, djui_panel_time_control_save_dev_ghost);
 
         char buffer[160];
@@ -213,7 +220,7 @@ static void djui_panel_time_control_settings_create(struct DjuiBase* caller) {
 }
 
 static void djui_panel_time_control_binds_create(struct DjuiBase* caller) {
-    f32 bindBodyHeight = 28 * 10 + 10; // ten binds
+    f32 bindBodyHeight = 28 * 11 + 10; // eleven binds
 
     struct DjuiThreePanel* panel = djui_panel_menu_create(DLANG(TIME, HOTKEYS), false);
     struct DjuiBase* body = djui_three_panel_get_body(panel);
@@ -234,6 +241,7 @@ static void djui_panel_time_control_binds_create(struct DjuiBase* caller) {
             djui_bind_create(&bindBody->base, DLANG(TIME, RECORD),       configKeyTimeRecord);
             djui_bind_create(&bindBody->base, DLANG(TIME, PLAY_RUN),     configKeyTimePlay);
             djui_bind_create(&bindBody->base, DLANG(TIME, TT_START),     configKeyTimeTrial);
+            djui_bind_create(&bindBody->base, DLANG(TIME, RACE_START),   configKeyTimeRace);
         }
         djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
     }

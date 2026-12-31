@@ -16,6 +16,7 @@
 #include "pc/network/network_player.h"
 #include "pc/emulator/emu_state.h"
 #include "pc/emulator/emu_ghost.h"
+#include "pc/emulator/emu_dev_race.h"
 #include "pc/emulator/emu_timetrial.h"
 #include "pc/emulator/emu_time.h"
 
@@ -630,7 +631,8 @@ void emu_time_status(char *out, u32 outSize) {
     emu_time_trial_status(out, outSize);
     if (out[0] != '\0') { return; }
 
-    if (out == NULL || outSize == 0) { return; }
+    emu_dev_race_status(out, outSize);
+    if (out[0] != '\0') { return; }
 
     if (sRewinding) {
         snprintf(out, outSize, DLANG(TIME, STATUS_REWINDING), (int)emu_time_rewind_available());
@@ -665,6 +667,7 @@ bool emu_time_on_key_down(s32 scancode) {
         if (scancode == (int)configKeyTimePlay[i])    { emu_time_toggle_playback(); return true; }
         if (scancode == (int)configKeyTimeRewind[i])  { emu_time_set_rewind_hold(true); return true; }
         if (scancode == (int)configKeyTimeTrial[i])   { emu_time_trial_toggle(); return true; }
+        if (scancode == (int)configKeyTimeRace[i])    { emu_dev_race_toggle(); return true; }
     }
     return false;
 }
