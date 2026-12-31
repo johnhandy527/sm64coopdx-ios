@@ -836,7 +836,35 @@ void get_player_color(u8 index, u8 part, f32 *out) {
     out[2] = palette->parts[part][2] / 255.0f;
 }
 
-static Gfx *geo_mario_create_player_colors_dl(s32 index, Gfx *capEnemyGfx, Gfx *capEnemyDecalGfx) {
+// The developer ghost is drawn in red so it never reads as the player's own
+// ghost. Its colors are built locally and never written to gNetworkPlayerColors,
+// which belongs to the real players.
+static const struct PlayerPalette sDevGhostPalette = { {
+    { 0xB0, 0x10, 0x10 }, // PANTS
+    { 0xFF, 0x20, 0x20 }, // SHIRT
+    { 0xFF, 0x90, 0x90 }, // GLOVES
+    { 0x70, 0x08, 0x08 }, // SHOES
+    { 0x80, 0x10, 0x10 }, // HAIR
+    { 0xFF, 0x70, 0x70 }, // SKIN
+    { 0xFF, 0x20, 0x20 }, // CAP
+    { 0xFF, 0xFF, 0xFF }, // EMBLEM
+} };
+static struct PlayerColor sDevGhostColor;
+
+static Gfx *geo_mario_create_colors_dl(const struct PlayerColor *color, Gfx *capEnemyGfx, Gfx *capEnemyDecalGfx);
+
+// Color display list for the object being drawn: red for the dev ghost, the
+// player's palette otherwise.
+static Gfx *geo_mario_player_colors_for_processing(u8 index, Gfx *capEnemyGfx, Gfx *capEnemyDecalGfx, bool render) {
+    if (emu_ghost_is_dev_object(gCurGraphNodeProcessingObject)) {
+        sDevGhostColor = geo_mario_get_player_color(&sDevGhostPalette);
+        return render ? geo_mario_create_colors_dl(&sDevGhostColor, capEnemyGfx, capEnemyDecalGfx) : NULL;
+    }
+    gNetworkPlayerColors[index] = geo_mario_get_player_color(&gNetworkPlayers[index].overridePalette);
+    return render ? geo_mario_create_colors_dl(&gNetworkPlayerColors[index], capEnemyGfx, capEnemyDecalGfx) : NULL;
+}
+
+static Gfx *geo_mario_create_colors_dl(const struct PlayerColor *color, Gfx *capEnemyGfx, Gfx *capEnemyDecalGfx) {
     s32 size = ((PLAYER_PART_MAX * 2) + 1) + (capEnemyGfx != NULL) + (capEnemyDecalGfx != NULL);
     Gfx *gfx = alloc_display_list(size * sizeof(Gfx));
     if (gfx) {
@@ -844,7 +872,7 @@ static Gfx *geo_mario_create_player_colors_dl(s32 index, Gfx *capEnemyGfx, Gfx *
         for (s32 part = 0; part != PLAYER_PART_MAX; ++part) {
             Lights1 *light = alloc_display_list(sizeof(Lights1));
             if (!light) { return NULL; }
-            *light = gNetworkPlayerColors[index].parts[part];
+            *light = color->parts[part];
             gSPLight(gfxp++, &light->l, (2 * (part + 1)) + 1);
             gSPLight(gfxp++, &light->a, (2 * (part + 1)) + 2);
         }
@@ -863,8 +891,7 @@ Gfx* geo_mario_set_player_colors(s32 callContext, struct GraphNode* node, UNUSED
     Gfx* gfx = NULL;
     u8 index = geo_get_processing_object_index();
 
-    struct PlayerColor color = geo_mario_get_player_color(&gNetworkPlayers[index].overridePalette);
-    gNetworkPlayerColors[index] = color;
+    Gfx* colorsDl = geo_mario_player_colors_for_processing(index, NULL, NULL, callContext == GEO_CONTEXT_RENDER);
 
     struct MarioBodyState* bodyState = &gBodyStates[index];
 
@@ -874,7 +901,7 @@ Gfx* geo_mario_set_player_colors(s32 callContext, struct GraphNode* node, UNUSED
     }
 
     if (callContext == GEO_CONTEXT_RENDER) {
-        gfx = geo_mario_create_player_colors_dl(index, NULL, NULL);
+        gfx = colorsDl;
         u32 layer = LAYER_OPAQUE;
         if (asGenerated->parameter == 0) {
             // put on transparent layer if vanish effect, opaque otherwise
@@ -895,14 +922,11 @@ Gfx* geo_mario_cap_display_list(s32 callContext, struct GraphNode* node, UNUSED 
     if (callContext != GEO_CONTEXT_RENDER) { return NULL; }
     u8 localIndex = geo_get_processing_object_index();
 
-    struct PlayerColor color = geo_mario_get_player_color(&gNetworkPlayers[localIndex].overridePalette);
-    gNetworkPlayerColors[localIndex] = color;
-
     u8 charIndex = gNetworkPlayers[localIndex].overrideModelIndex;
     if (charIndex >= CT_MAX) { charIndex = 0; }
     struct Character* character = &gCharacters[charIndex];
 
-    Gfx *gfx = geo_mario_create_player_colors_dl(localIndex, character->capEnemyGfx, character->capEnemyDecalGfx);
+    Gfx *gfx = geo_mario_player_colors_for_processing(localIndex, character->capEnemyGfx, character->capEnemyDecalGfx, true);
     struct GraphNodeGenerated* asGenerated = (struct GraphNodeGenerated*)node;
     asGenerated->fnNode.node.flags = (asGenerated->fnNode.node.flags & 0xFF) | (character->capEnemyLayer << 8);
     return gfx;

@@ -122,6 +122,10 @@ static void djui_panel_time_control_time_trial(UNUSED struct DjuiBase* caller) {
     emu_time_trial_toggle();
 }
 
+static void djui_panel_time_control_race_dev_ghost(UNUSED struct DjuiBase* caller) {
+    emu_time_trial_race_dev_ghost();
+}
+
 static void djui_panel_time_control_save_dev_ghost(UNUSED struct DjuiBase* caller) {
     emu_time_trial_save_dev_ghost();
 }
@@ -183,6 +187,7 @@ static void djui_panel_time_control_settings_create(struct DjuiBase* caller) {
     {
         const char *label = emu_time_trial_is_active() ? DLANG(TIME, TT_STOP) : DLANG(TIME, TT_START);
         djui_button_create(body, label, DJUI_BUTTON_STYLE_NORMAL, djui_panel_time_control_time_trial);
+        djui_button_create(body, DLANG(TIME, TT_RACE_DEV_GHOST), DJUI_BUTTON_STYLE_NORMAL, djui_panel_time_control_race_dev_ghost);
         djui_button_create(body, DLANG(TIME, TT_SAVE_DEV_GHOST), DJUI_BUTTON_STYLE_NORMAL, djui_panel_time_control_save_dev_ghost);
 
         char buffer[160];
@@ -254,6 +259,7 @@ void djui_panel_time_control_create(struct DjuiBase* caller) {
         djui_button_create(body, DLANG(TIME, STEP), DJUI_BUTTON_STYLE_NORMAL, djui_panel_time_control_step);
         djui_button_create(body, DLANG(TIME, RECORD), DJUI_BUTTON_STYLE_NORMAL, djui_panel_time_control_record);
         djui_button_create(body, DLANG(TIME, PLAY_RUN), DJUI_BUTTON_STYLE_NORMAL, djui_panel_time_control_play);
+        djui_button_create(body, DLANG(TIME, TT_RACE_DEV_GHOST), DJUI_BUTTON_STYLE_NORMAL, djui_panel_time_control_race_dev_ghost);
         djui_button_create(body, DLANG(TIME, SETTINGS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_time_control_settings_create);
         djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
     }
