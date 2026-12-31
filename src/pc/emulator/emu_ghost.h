@@ -97,6 +97,9 @@ u32  emu_dev_ghost_play_frame(void);
 // hint index. Used for the live "ahead / behind" pace delta.
 u32 emu_dev_ghost_frame_near(const f32 *pos, u32 hint);
 
+// True for the object drawing the developer ghost (the renderer tints it red).
+bool emu_ghost_is_dev_object(struct Object *obj);
+
   //////////////
  // playback //
 //////////////

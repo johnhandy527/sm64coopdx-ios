@@ -186,7 +186,7 @@ void emu_time_trial_clear(void) {
     emu_dev_ghost_clear();
 }
 
-bool emu_time_trial_start(void) {
+static bool tt_start(bool raceDev) {
     if (!emu_time_is_allowed()) {
         tt_popup(DLANG(TIME, MULTIPLAYER_BLOCKED));
         return false;
@@ -194,6 +194,22 @@ bool emu_time_trial_start(void) {
     if (gCurrentArea == NULL || gMarioStates[0].marioObj == NULL) {
         tt_popup(DLANG(TIME, TT_NO_LEVEL));
         return false;
+    }
+
+    // a race needs this course's developer ghost; refuse before touching any
+    // state so a run that is already going is left alone
+    if (raceDev) {
+        if (!emu_dev_ghost_load(gCurrLevelNum, gCurrAreaIndex)) {
+            tt_popup(DLANG(TIME, TT_NO_DEV_GHOST));
+            return false;
+        }
+    } else {
+        emu_dev_ghost_clear();
+    }
+
+    if (emu_ghost_is_recording()) {
+        // restarting mid run: drop the partial recording
+        emu_ghost_clear();
     }
 
     sState = EMU_TT_ARMED;
@@ -204,19 +220,29 @@ bool emu_time_trial_start(void) {
     sRunLevel = gCurrLevelNum;
     sRunArea = gCurrAreaIndex;
 
-    // load the course's developer ghost, and start recording this run so it can
-    // become a ghost itself
-    if (emu_dev_ghost_load(sRunLevel, sRunArea)) {
+    if (raceDev) {
         sDevLevel = sRunLevel;
         sDevArea = sRunArea;
     } else {
         sDevLevel = -1;
         sDevArea = -1;
     }
+
+    // record this run so it can become a ghost itself
     emu_ghost_start_recording_limit(TT_MAX_RUN_FRAMES);
 
-    tt_popup(emu_dev_ghost_available() ? DLANG(TIME, TT_STARTED_WITH_GHOST) : DLANG(TIME, TT_STARTED));
+    tt_popup(raceDev ? DLANG(TIME, TT_STARTED_WITH_GHOST) : DLANG(TIME, TT_STARTED));
     return true;
+}
+
+// Solo run: timer and best time only, no developer ghost on screen.
+bool emu_time_trial_start(void) {
+    return tt_start(false);
+}
+
+// Run against this course's developer ghost (drawn red), with the +/- split.
+bool emu_time_trial_race_dev_ghost(void) {
+    return tt_start(true);
 }
 
 void emu_time_trial_cancel(void) {

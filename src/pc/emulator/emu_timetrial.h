@@ -6,6 +6,9 @@
 
 // Time trial mode with developer ghosts.
 //
+// "Start Time Trial" is a solo run (timer and best time). "Race Dev Ghost" runs
+// the same trial against the course's developer ghost, drawn in red.
+//
 // Start a run, and the game arms a timer: it starts on your first input, records
 // you while you play, races the developer ghost for the course, and stops the
 // clock when you collect a star. Your time is compared with the best time stored
@@ -23,7 +26,8 @@ enum EmuTimeTrialState {
 };
 
 void emu_time_trial_toggle(void);
-bool emu_time_trial_start(void);
+bool emu_time_trial_start(void);          // solo run, no dev ghost
+bool emu_time_trial_race_dev_ghost(void); // run against the course's dev ghost
 void emu_time_trial_cancel(void);
 bool emu_time_trial_is_active(void);
 enum EmuTimeTrialState emu_time_trial_state(void);

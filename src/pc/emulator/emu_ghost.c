@@ -501,6 +501,10 @@ static struct EmuGhostInstance *ghost_instance_for(struct Object *obj) {
     return NULL;
 }
 
+bool emu_ghost_is_dev_object(struct Object *obj) {
+    return obj != NULL && sDev.obj != NULL && obj == sDev.obj;
+}
+
 struct MarioBodyState *emu_ghost_body_state_for(struct Object *obj) {
     struct EmuGhostInstance *inst = ghost_instance_for(obj);
     if (inst == NULL) { return NULL; }
