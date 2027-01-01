@@ -50,10 +50,12 @@ static struct EmuGhostInstance sDev   = { .levelNum = -1, .areaIndex = -1, .behP
 // Developer ghosts are drawn red without changing any NetworkPlayer palette.
 // Keeping this separate from the player palette is important: both ghosts use
 // Mario's shared geo graph and can be visible in the same frame.
+// Shades of red rather than one flat red, so the ghost keeps its shape and a
+// readable cap emblem while never reading as a player's own ghost.
 static const struct PlayerPalette sDevGhostPalette =
 //  Overalls   Shirt      Gloves     Shoes      Hair       Skin       Cap        Emblem
-{ { { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 },
-    { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 } } };
+{ { { 0xb0, 0x10, 0x10 }, { 0xff, 0x20, 0x20 }, { 0xff, 0x90, 0x90 }, { 0x70, 0x08, 0x08 },
+    { 0x80, 0x10, 0x10 }, { 0xff, 0x70, 0x70 }, { 0xff, 0x20, 0x20 }, { 0xff, 0xff, 0xff } } };
 
 static u32 sTargetFrames = EMU_GHOST_FPS * EMU_GHOST_DEFAULT_SECONDS;
 static bool sRecording = false;
