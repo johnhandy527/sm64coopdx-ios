@@ -16,6 +16,7 @@
 #include "pc/network/network_player.h"
 #include "pc/emulator/emu_state.h"
 #include "pc/emulator/emu_ghost.h"
+#include "pc/emulator/emu_dev_race.h"
 #include "pc/emulator/emu_timetrial.h"
 #include "pc/emulator/emu_time.h"
 
@@ -168,6 +169,14 @@ static void emu_rewind_free_all(void) {
 
 void emu_time_clear_rewind(void) {
     emu_rewind_free_all();
+    free(sRewindFull);
+    free(sRewindScratch);
+    sRewindFull = NULL;
+    sRewindScratch = NULL;
+    sRewindStateSize = 0;
+    sRewindLevel = -1;
+    sRewindArea = -1;
+    sRewindGeneration = 0;
     sFramesSinceCapture = 0;
 }
 
@@ -456,6 +465,12 @@ static void emu_time_popup(const char *message) {
     djui_popup_create(message, 1);
 }
 
+static bool emu_time_check_no_blinx_recording(void) {
+    if (!emu_ghost_is_blinx_recording()) { return true; }
+    emu_time_popup(DLANG(TIME, RECORD_ACTIVE));
+    return false;
+}
+
 void emu_time_toggle_pause(void) {
     if (!emu_time_check_allowed()) { return; }
     sTimePaused = !sTimePaused;
@@ -517,6 +532,7 @@ void emu_time_request_step(void) {
 void emu_time_set_rewind_hold(bool held) {
     sRewindHeld = held;
     if (held) {
+        if (!emu_time_check_no_blinx_recording()) { sRewindHeld = false; return; }
         if (!emu_time_check_allowed()) { sRewindHeld = false; return; }
         if (emu_time_rewind_available() == 0) {
             emu_time_popup(DLANG(TIME, REWIND_EMPTY));
@@ -543,6 +559,20 @@ void emu_time_toggle_rewind(void) {
 
 bool emu_time_is_rewinding(void) { return sRewinding; }
 
+void emu_time_blinx_rewind_complete(void) {
+    // The exact start-state restore invalidates every forward entry in the old
+    // ring. Start a fresh history at the restored state instead of allowing a
+    // later manual rewind to return to the take that was just undone.
+    sTimePaused = false;
+    sFastForward = false;
+    sSlow = false;
+    sRewinding = false;
+    sRewindHeld = false;
+    sStepRequested = false;
+    sSlowAccum = 0;
+    emu_time_clear_rewind();
+}
+
 s32 emu_time_slot(void) { return sSlot; }
 
 void emu_time_set_slot(s32 slot) {
@@ -553,6 +583,7 @@ void emu_time_set_slot(s32 slot) {
 
 void emu_time_savestate(void) {
     if (!emu_time_check_allowed()) { return; }
+    if (!emu_time_check_no_blinx_recording()) { return; }
     enum EmuStateResult result = emu_state_save_slot(sSlot);
     char message[128];
     if (result == EMU_STATE_OK) {
@@ -569,6 +600,7 @@ void emu_time_loadstate(void) {
     // on this client only, so the session would desync like any other time
     // control action. Both the panel button and the hotkey land here.
     if (!emu_time_check_allowed()) { return; }
+    if (!emu_time_check_no_blinx_recording()) { return; }
     enum EmuStateResult result = emu_state_load_slot(sSlot);
     char message[128];
     if (result == EMU_STATE_OK) {
@@ -584,17 +616,24 @@ void emu_time_loadstate(void) {
 }
 
 void emu_time_toggle_record(void) {
-    if (emu_ghost_is_recording()) {
+    if (!emu_time_check_allowed()) { return; }
+
+    if (emu_ghost_is_blinx_recording()) {
+        // The ghost module performs the automatic rewind and reports the result.
         emu_ghost_stop_recording();
-        char message[128];
-        snprintf(message, sizeof(message), DLANG(TIME, RECORD_SAVED_FORMAT), (int)emu_ghost_frame_count());
-        emu_time_popup(message);
+        return;
+    }
+
+    // Time trial owns the direct recording API. Do not let the Record button
+    // stop or replace a run that is still being timed.
+    if (emu_ghost_is_recording() || emu_time_trial_is_active() || emu_dev_race_is_active()) {
+        emu_time_popup(DLANG(TIME, RECORD_ACTIVE));
         return;
     }
 
     if (emu_ghost_start_recording()) {
         char message[128];
-        u32 seconds = emu_ghost_record_total() / 30;
+        u32 seconds = emu_ghost_record_total() / EMU_GHOST_FPS;
         if (seconds >= 60) {
             snprintf(message, sizeof(message), DLANG(TIME, RECORD_STARTED_MINUTES_FORMAT), (int)(seconds / 60));
         } else {
@@ -607,9 +646,12 @@ void emu_time_toggle_record(void) {
 }
 
 void emu_time_toggle_playback(void) {
-    if (emu_ghost_is_recording()) {
+    if (emu_ghost_is_blinx_recording()) {
         emu_ghost_stop_recording();
-        emu_time_popup(DLANG(TIME, PLAYBACK_STARTED));
+        return;
+    }
+    if (emu_ghost_is_recording()) {
+        emu_time_popup(DLANG(TIME, RECORD_ACTIVE));
         return;
     }
 
@@ -630,7 +672,8 @@ void emu_time_status(char *out, u32 outSize) {
     emu_time_trial_status(out, outSize);
     if (out[0] != '\0') { return; }
 
-    if (out == NULL || outSize == 0) { return; }
+    emu_dev_race_status(out, outSize);
+    if (out[0] != '\0') { return; }
 
     if (sRewinding) {
         snprintf(out, outSize, DLANG(TIME, STATUS_REWINDING), (int)emu_time_rewind_available());
@@ -665,6 +708,7 @@ bool emu_time_on_key_down(s32 scancode) {
         if (scancode == (int)configKeyTimePlay[i])    { emu_time_toggle_playback(); return true; }
         if (scancode == (int)configKeyTimeRewind[i])  { emu_time_set_rewind_hold(true); return true; }
         if (scancode == (int)configKeyTimeTrial[i])   { emu_time_trial_toggle(); return true; }
+        if (scancode == (int)configKeyTimeRace[i])    { emu_dev_race_toggle(); return true; }
     }
     return false;
 }

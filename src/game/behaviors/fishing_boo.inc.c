@@ -8,7 +8,8 @@
 // a removed object associated with this flame.
 
 void bhv_beta_moving_flames_spawn_loop(void) {
-    o->oDistanceToMario = lateral_dist_between_objects(o, gMarioObject);
+    struct Object *player = nearest_player_to_object(o);
+    o->oDistanceToMario = player != NULL ? lateral_dist_between_objects(o, player) : 20000.0f;
     o->oPosY -= 100.0f;
     switch (o->oAction) {
         case 0:

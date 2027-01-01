@@ -55,9 +55,9 @@ void exclamation_box_act_2(void) {
         o->oGraphYOffset = 0.0f;
     }
 
-    u8 isNearest = (nearest_mario_state_to_object(o) == &gMarioStates[0]);
+    u8 isNearest = (nearest_real_mario_state_to_object(o) == &gMarioStates[0]);
     if (o->oExclamationBoxForce || isNearest) {
-        if (o->oExclamationBoxForce || (isNearest && cur_obj_was_attacked_or_ground_pounded())) {
+        if (o->oExclamationBoxForce || (isNearest && cur_obj_was_attacked_or_ground_pounded_real())) {
             if (!o->oExclamationBoxForce) {
                 o->oExclamationBoxForce = TRUE;
                 network_send_object(o);
@@ -106,6 +106,7 @@ static s32 exclamation_replace_model(struct MarioState* m, s32 model) {
 
 void exclamation_box_spawn_contents(struct ExclamationBoxContent *content, u8 itemId) {
     if (content == NULL) { return; }
+    // Contents and their ownership metadata are real-player progression.
     struct MarioState* marioState = nearest_mario_state_to_object(o);
     struct Object* player = marioState ? marioState->marioObj : NULL;
     struct Object *spawnedObject = NULL;

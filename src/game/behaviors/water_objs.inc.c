@@ -18,7 +18,10 @@ void bhv_water_air_bubble_loop(void) {
     } else {
         cur_obj_become_tangible();
         cur_obj_forward_vel_approach_upward(2.0f, 10.0f);
-        o->oMoveAngleYaw = obj_angle_to_object(o, gMarioObject);
+        struct Object *player = nearest_player_to_object(o);
+        if (player != NULL) {
+            o->oMoveAngleYaw = obj_angle_to_object(o, player);
+        }
         cur_obj_move_using_fvel_and_gravity();
     }
     o->oPosX += random_float() * 4.0f - 2.0f;

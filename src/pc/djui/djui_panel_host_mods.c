@@ -11,6 +11,7 @@
 #include "djui_panel_main.h"
 #include "djui_panel_host.h"
 #include "djui_panel_host_mods.h"
+#include "djui_panel_mod_manager.h"
 #include "djui_panel_pause.h"
 #include "pc/thread.h"
 
@@ -256,6 +257,8 @@ void djui_panel_host_mods_create(struct DjuiBase* caller) {
         djui_panel_host_mods_add_mods(&paginated->layout->base);
         djui_paginated_calculate_height(paginated);
         sModPaginated = paginated;
+
+        djui_button_create(body, DLANG(MOD_MANAGER, TITLE), DJUI_BUTTON_STYLE_NORMAL, djui_panel_mod_manager_create);
 
         if (gNetworkType == NT_NONE) {
             struct DjuiRect* rect1 = djui_rect_container_create(body, 45);

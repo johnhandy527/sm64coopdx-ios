@@ -1,7 +1,10 @@
 // water_ring.c.inc
 
 f32 water_ring_calc_mario_dist(void) {
-    struct Object* player = nearest_player_to_object(o);
+    // Ring crossing and star ownership are real-player operations. A gameplay
+    // clone may heal privately, but cannot supply this shared measurement.
+    struct MarioState *realPlayer = nearest_real_mario_state_to_object(o);
+    struct Object* player = realPlayer != NULL ? realPlayer->marioObj : NULL;
     if (!player) { return 10000; }
 
     f32 marioDistX = o->oPosX - player->header.gfx.pos[0];
@@ -48,7 +51,9 @@ void bhv_jet_stream_water_ring_init(void) {
 // sp2c = ringManager
 
 void water_ring_check_collection(f32 avgScale, struct Object *ringManager) {
-    struct MarioState* marioState = nearest_mario_state_to_object(o);
+    // Ring sequences and their star owner are real-player operations. Do not
+    // let clone proximity advance the shared sequence or claim its identity.
+    struct MarioState* marioState = nearest_real_mario_state_to_object(o);
     if (!marioState) { return; }
     struct Object* player = marioState->marioObj;
     if (!player) { return; }
@@ -78,7 +83,7 @@ void water_ring_check_collection(f32 avgScale, struct Object *ringManager) {
                                gGlobalSoundSource);
 #endif
                     if (ringSpawner->oWaterRingSpawnerRingsCollected == 5) {
-                        ringSpawner->globalPlayerIndex = gNetworkPlayers[marioState->playerIndex].globalIndex;
+                        ringSpawner->globalPlayerIndex = mario_network_global_index(marioState);
                     }
                 }
 

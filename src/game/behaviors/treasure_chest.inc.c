@@ -81,11 +81,13 @@ void bhv_treasure_chest_bottom_loop(void) {
         }
         o->parentObj->oTreasureChestSound = 0;
     }
-    struct MarioState *player = nearest_mario_state_to_object(o);
+    // Solving the chest advances shared progression and network ownership.
+    // Clone proximity may push the clone, but cannot answer the chest.
+    struct MarioState *player = nearest_real_mario_state_to_object(o);
     switch (o->oAction) {
         case 0:
             if (player && sync_object_is_owned_locally(o->parentObj->oSyncID) && obj_check_if_facing_toward_angle(o->oMoveAngleYaw, player->marioObj->header.gfx.angle[1] + 0x8000, 0x3000)) {
-                if (is_point_within_radius_of_mario(o->oPosX, o->oPosY, o->oPosZ, 150)) {
+                if (is_point_within_radius_of_real_mario(o->oPosX, o->oPosY, o->oPosZ, 150)) {
                     if (!o->parentObj->oTreasureChestIsLastInteractionIncorrect) {
                         if (o->parentObj->oTreasureChestCurrentAnswer == o->oBehParams2ndByte) {
                             play_sound(SOUND_GENERAL2_RIGHT_ANSWER, gGlobalSoundSource);
@@ -116,7 +118,7 @@ void bhv_treasure_chest_bottom_loop(void) {
 
         case 2:
             cur_obj_become_intangible();
-            if (!is_point_within_radius_of_mario(o->oPosX, o->oPosY, o->oPosZ, 500)) {
+            if (!is_point_within_radius_of_real_mario(o->oPosX, o->oPosY, o->oPosZ, 500)) {
                 o->parentObj->oTreasureChestIsLastInteractionIncorrect = 0;
                 o->oAction = 0;
             }

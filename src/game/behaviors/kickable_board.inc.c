@@ -1,6 +1,7 @@
 // kickable_board.c.inc
 
 s32 check_mario_attacking(struct MarioState* marioState) {
+    if (marioState == NULL || marioState->marioObj == NULL) { return 0; }
     if (obj_check_if_collided_with_object(o, marioState->marioObj)) {
         if (abs_angle_diff(o->oMoveAngleYaw, marioState->marioObj->oMoveAngleYaw) > 0x6000) {
             if (marioState->action == ACT_SLIDE_KICK)

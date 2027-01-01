@@ -6,14 +6,15 @@ struct MarioState* king_bobomb_nearest_mario_state(void) {
     u8 checkActive = TRUE;
     do {
         for (s32 i = 0; i < MAX_PLAYERS; i++) {
-            if (checkActive && !is_player_active(&gMarioStates[i])) { continue; }
-            if (!gMarioStates[i].visibleToObjects) { continue; }
-            float ydiff = (o->oPosY - gMarioStates[i].marioObj->oPosY);
+            struct MarioState *mario = &gMarioStates[i];
+            if (checkActive && !is_player_active(mario)) { continue; }
+            if (!mario->visibleToObjects || mario->marioObj == NULL) { continue; }
+            float ydiff = (o->oPosY - mario->marioObj->oPosY);
             if (ydiff >= 1200) { continue; }
 
-            float dist = dist_between_objects(o, gMarioStates[i].marioObj);
+            float dist = dist_between_objects(o, mario->marioObj);
             if (nearest == NULL || dist < nearestDist) {
-                nearest = &gMarioStates[i];
+                nearest = mario;
                 nearestDist = dist;
             }
         }
@@ -51,6 +52,7 @@ void king_bobomb_act_0(void) {
     o->oForwardVel = 0.0f;
     o->oVelY = 0.0f;
 #endif
+    // Intro dialog is shared progression; clone proximity is not an owner.
     struct MarioState* marioState = nearest_mario_state_to_object(o);
     if (o->oSubAction == 0) {
         cur_obj_become_intangible();
@@ -58,11 +60,11 @@ void king_bobomb_act_0(void) {
         cur_obj_init_animation_with_sound(5);
         cur_obj_set_pos_to_home();
         o->oHealth = gBehaviorValues.KingBobombHealth;
-        if (marioState && should_start_or_continue_dialog(marioState, o) && cur_obj_can_mario_activate_textbox_2(&gMarioStates[0], 500.0f, 100.0f)) {
+        if (marioState == &gMarioStates[0] && should_start_or_continue_dialog(marioState, o) && cur_obj_can_mario_activate_textbox_2(&gMarioStates[0], 500.0f, 100.0f)) {
             o->oSubAction++;
             seq_player_lower_volume(SEQ_PLAYER_LEVEL, 60, 40);
         }
-    } else if (marioState && should_start_or_continue_dialog(marioState, o) && cur_obj_update_dialog_with_cutscene(&gMarioStates[0], 2, 1, CUTSCENE_DIALOG, gBehaviorValues.dialogs.KingBobombIntroDialog, king_bobomb_act_0_continue_dialog)) {
+    } else if (marioState == &gMarioStates[0] && should_start_or_continue_dialog(marioState, o) && cur_obj_update_dialog_with_cutscene(&gMarioStates[0], 2, 1, CUTSCENE_DIALOG, gBehaviorValues.dialogs.KingBobombIntroDialog, king_bobomb_act_0_continue_dialog)) {
         o->oAction = 2;
         o->oFlags |= OBJ_FLAG_HOLDABLE;
     }
@@ -70,8 +72,9 @@ void king_bobomb_act_0(void) {
 
 s32 mario_is_far_below_object(f32 arg0) {
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
-        if (!is_player_active(&gMarioStates[i])) { continue; }
-        if (arg0 >= o->oPosY - gMarioStates[i].marioObj->oPosY) { return FALSE; }
+        struct MarioState *m = &gMarioStates[i];
+        if (!is_player_active(m) || m->marioObj == NULL) { continue; }
+        if (arg0 >= o->oPosY - m->marioObj->oPosY) { return FALSE; }
     }
     return TRUE;
 }
@@ -220,7 +223,7 @@ void king_bobomb_act_7(void) {
     cur_obj_init_animation_with_sound(2);
 
     struct MarioState* marioState = nearest_mario_state_to_object(o);
-    u8 updateDialog = (marioState && should_start_or_continue_dialog(marioState, o)) || (gMarioStates[0].pos[1] >= o->oPosY - 100.0f);
+    u8 updateDialog = (marioState == &gMarioStates[0] && should_start_or_continue_dialog(marioState, o)) || (gMarioStates[0].pos[1] >= o->oPosY - 100.0f);
     if (updateDialog && cur_obj_update_dialog_with_cutscene(&gMarioStates[0], 2, 2, CUTSCENE_DIALOG, gBehaviorValues.dialogs.KingBobombDefeatDialog, king_bobomb_act_7_continue_dialog)) {
         o->oAction = 8;
         network_send_object(o);
@@ -330,11 +333,11 @@ void king_bobomb_act_5(void) { // bobomb returns home
                 o->oAction = 0;
                 stop_background_music(SEQUENCE_ARGS(4, SEQ_EVENT_BOSS));
             }
-            if (marioState && should_start_or_continue_dialog(marioState, o) && cur_obj_can_mario_activate_textbox_2(&gMarioStates[0], 500.0f, 100.0f))
+            if (marioState == &gMarioStates[0] && should_start_or_continue_dialog(marioState, o) && cur_obj_can_mario_activate_textbox_2(&gMarioStates[0], 500.0f, 100.0f))
                 o->oSubAction++;
             break;
         case 4:
-            if (marioState && should_start_or_continue_dialog(marioState, o) && cur_obj_update_dialog_with_cutscene(&gMarioStates[0], 2, 1, CUTSCENE_DIALOG, gBehaviorValues.dialogs.KingBobombCheatDialog, king_bobomb_act_5_continue_dialog))
+            if (marioState == &gMarioStates[0] && should_start_or_continue_dialog(marioState, o) && cur_obj_update_dialog_with_cutscene(&gMarioStates[0], 2, 1, CUTSCENE_DIALOG, gBehaviorValues.dialogs.KingBobombCheatDialog, king_bobomb_act_5_continue_dialog))
                 o->oAction = 2;
             break;
     }
@@ -371,7 +374,8 @@ void king_bobomb_move(void) {
         cur_obj_enable_rendering();
         return;
     }
-    s32 distanceToPlayer = dist_between_objects(o, gMarioStates[0].marioObj);
+    struct Object *player = nearest_player_to_object(o);
+    s32 distanceToPlayer = player ? dist_between_objects(o, player) : 25000;
     if (distanceToPlayer < 5000.0f * draw_distance_scalar())
         cur_obj_enable_rendering();
     else

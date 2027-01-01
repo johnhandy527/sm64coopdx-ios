@@ -1,5 +1,7 @@
 #include <PR/ultratypes.h>
 
+#include <string.h>
+
 #include "sm64.h"
 #include "actors/common0.h"
 #include "actors/group11.h"
@@ -38,6 +40,7 @@
 #include "obj_behaviors_2.h"
 #include "object_constants.h"
 #include "object_helpers.h"
+#include "object_collision.h"
 #include "object_list_processor.h"
 #include "platform_displacement.h"
 #include "rendering_graph_node.h"
@@ -47,6 +50,7 @@
 #include "hardcoded.h"
 #include "engine/surface_load.h"
 #include "pc/network/network.h"
+#include "pc/emulator/emu_ghost.h"
 #include "pc/lua/utils/smlua_model_utils.h"
 #include "pc/lua/smlua_hooks.h"
 
@@ -55,6 +59,130 @@
 #define POS_OP_RESTORE_POSITION 2
 
 #define o gCurrentObject
+
+// Attack status is deliberately shared with the built-in enemy handlers, but
+// the attacker is local transient metadata. Keeping it out of Object avoids
+// changing save states and network packets. A status generation prevents a
+// reused object or received attack from inheriting an older attacker. Wiggler
+// alone opts into retention while its dialog is being completed.
+#define MAX_ATTACK_SOURCES 64
+struct ObjAttackSource {
+    struct Object *object;
+    struct MarioState *attacker;
+    u32 status;
+    bool retain;
+    u32 retainedAction;
+};
+static struct ObjAttackSource sAttackSources[MAX_ATTACK_SOURCES];
+static s32 sNextAttackSource = 0;
+
+static s32 obj_find_attack_source(struct Object *obj) {
+    for (s32 i = 0; i < MAX_ATTACK_SOURCES; i++) {
+        if (sAttackSources[i].object == obj) { return i; }
+    }
+    return -1;
+}
+
+void obj_set_attack_source(struct Object *obj, struct MarioState *attacker) {
+    if (obj == NULL) { return; }
+    if (attacker == NULL) {
+        obj_clear_attack_source(obj);
+        return;
+    }
+    s32 index = obj_find_attack_source(obj);
+    if (index < 0) {
+        for (s32 i = 0; i < MAX_ATTACK_SOURCES; i++) {
+            if (sAttackSources[i].object == NULL) {
+                index = i;
+                break;
+            }
+        }
+    }
+    if (index < 0) {
+        index = sNextAttackSource;
+        sNextAttackSource = (sNextAttackSource + 1) % MAX_ATTACK_SOURCES;
+    }
+    sAttackSources[index].object = obj;
+    sAttackSources[index].attacker = attacker;
+    sAttackSources[index].status = obj->oInteractStatus;
+    sAttackSources[index].retain = false;
+    sAttackSources[index].retainedAction = 0;
+}
+
+struct MarioState *obj_get_attack_source(struct Object *obj) {
+    if (obj == NULL) { return NULL; }
+    s32 index = obj_find_attack_source(obj);
+    if (index < 0) { return NULL; }
+    struct MarioState *attacker = sAttackSources[index].attacker;
+    bool retained = sAttackSources[index].retain;
+    bool staleStatus = obj->oInteractStatus != sAttackSources[index].status
+        && !(retained && obj->oInteractStatus == 0);
+    if (attacker == NULL || attacker->marioObj == NULL
+            || (attacker->marioObj->activeFlags & ACTIVE_FLAG_ACTIVE) == 0
+            || staleStatus
+            || (retained && obj->oAction != sAttackSources[index].retainedAction)) {
+        obj_clear_attack_source(obj);
+        return NULL;
+    }
+    return attacker;
+}
+
+bool obj_attack_source_is_clone(struct Object *obj) {
+    if (obj == NULL) { return false; }
+    // The status bit survives network delivery, where the process-local
+    // attacker table has no entry. The table covers the initiating client.
+    if ((obj->oInteractStatus & INT_STATUS_CLONE_ATTACK) != 0) { return true; }
+    struct MarioState *attacker = obj_get_attack_source(obj);
+    return attacker != NULL && emu_ghost_is_gameplay_state(attacker);
+}
+
+bool obj_attack_has_real_player_attribution(struct Object *obj) {
+    if (obj == NULL) { return false; }
+    u32 status = obj->oInteractStatus;
+    if ((status & INT_STATUS_CLONE_ATTACK) != 0
+            || (status & INT_STATUS_TOUCHED_BOB_OMB) != 0
+            || (status & INT_STATUS_WAS_ATTACKED) == 0
+            || (status & INT_STATUS_ATTACKED_MARIO) != 0) {
+        return false;
+    }
+
+    struct MarioState *attacker = obj_get_attack_source(obj);
+    if (attacker != NULL) { return mario_is_local_player(attacker); }
+    // Remote real players do not populate this client's attacker table. A
+    // current real contact is sufficient only when no clone/object marker is
+    // present; proximity alone never authorizes a reward.
+    return nearest_real_colliding_mario_state_to_object(obj) != NULL;
+}
+
+void obj_retain_attack_source(struct Object *obj) {
+    s32 index = obj_find_attack_source(obj);
+    if (index >= 0) {
+        sAttackSources[index].retain = true;
+        sAttackSources[index].retainedAction = obj->oAction;
+    }
+}
+
+bool obj_attack_source_is_retained(struct Object *obj) {
+    s32 index = obj_find_attack_source(obj);
+    return index >= 0 && sAttackSources[index].retain
+        && obj->oAction == sAttackSources[index].retainedAction;
+}
+
+void obj_clear_attack_source(struct Object *obj) {
+    s32 index = obj_find_attack_source(obj);
+    if (index < 0) { return; }
+    memset(&sAttackSources[index], 0, sizeof(sAttackSources[index]));
+}
+
+void obj_clear_attack_source_if_unretained(struct Object *obj) {
+    if (obj == NULL) { return; }
+    if (!obj_attack_source_is_retained(obj)) { obj_clear_attack_source(obj); }
+}
+
+void obj_clear_attack_sources(void) {
+    memset(sAttackSources, 0, sizeof(sAttackSources));
+    sNextAttackSource = 0;
+}
 
 /* BSS (declared to force order) */
 extern s32 sNumActiveFirePiranhaPlants;
@@ -606,7 +734,7 @@ void obj_update_blinking(INOUT s32 *blinkTimer, s16 baseCycleLength, s16 cycleLe
 /* |description|Resolves "collisions" with the current object and other objects by offsetting the current object's position. Returns TRUE and the target yaw if there is collision|descriptionEnd| */
 s32 obj_resolve_object_collisions(RET s32 *targetYaw) {
     if (!o) { return 0; }
-    struct Object *otherObject;
+    struct Object *otherObject = NULL;
     f32 dx;
     f32 dz;
     s16 angle;
@@ -616,38 +744,70 @@ s32 obj_resolve_object_collisions(RET s32 *targetYaw) {
     f32 newCenterX;
     f32 newCenterZ;
 
-    if (o->numCollidedObjs != 0) {
-        otherObject = o->collidedObjs[0];
-        if (!(otherObject->oInteractType & INTERACT_PLAYER)) {
-            //! If one object moves after collisions are detected and this code
-            //  runs, the objects can move toward each other (transport cloning)
-
-            dx = otherObject->oPosX - o->oPosX;
-            dz = otherObject->oPosZ - o->oPosZ;
-            angle = atan2s(dx, dz); //! This should be atan2s(dz, dx)
-
-            radius = o->hitboxRadius;
-            otherRadius = otherObject->hitboxRadius;
-            relativeRadius = radius / (radius + otherRadius);
-
-            newCenterX = o->oPosX + dx * relativeRadius;
-            newCenterZ = o->oPosZ + dz * relativeRadius;
-
-            o->oPosX = newCenterX - radius * coss(angle);
-            o->oPosZ = newCenterZ - radius * sins(angle);
-
-            otherObject->oPosX = newCenterX + otherRadius * coss(angle);
-            otherObject->oPosZ = newCenterZ + otherRadius * sins(angle);
-
-            if (targetYaw != NULL && abs_angle_diff(o->oMoveAngleYaw, angle) < 0x4000) {
-                // Bounce off object (or it would, if the above atan2s bug
-                // were fixed)
-                *targetYaw = (s16)(angle - o->oMoveAngleYaw + angle + 0x8000);
-                return TRUE;
+    // Prefer a gameplay clone even when the legacy array is full or its first
+    // entry is another player. The overflow iterator otherwise finds the same
+    // non-player contacts as the original first-entry path.
+    struct Object *clone = emu_ghost_gameplay_object();
+    if (clone != NULL && clone != o && object_collision_has_contact(o, clone)) {
+        otherObject = clone;
+    }
+    if (otherObject == NULL) {
+        s32 count = object_collision_contact_count(o);
+        for (s32 i = 0; i < count; i++) {
+            struct Object *candidate = object_collision_contact_at(o, i);
+            if (candidate != NULL && !(candidate->oInteractType & INTERACT_PLAYER)) {
+                otherObject = candidate;
+                break;
             }
         }
     }
+    if (otherObject == NULL) { return FALSE; }
 
+    dx = otherObject->oPosX - o->oPosX;
+    dz = otherObject->oPosZ - o->oPosZ;
+    angle = atan2s(dx, dz); //! This should be atan2s(dz, dx)
+    radius = o->hitboxRadius;
+    otherRadius = otherObject->hitboxRadius;
+
+    bool currentClone = emu_ghost_is_gameplay_object(o);
+    bool otherClone = emu_ghost_is_gameplay_object(otherObject);
+    if (currentClone || otherClone) {
+        // A replay may push itself away from a shared object, but it must not
+        // move or rewrite the shared object's authoritative position. Move only
+        // the clone to the same separation distance used by the legacy solver.
+        struct Object *cloneObject = currentClone ? o : otherObject;
+        struct Object *sharedObject = currentClone ? otherObject : o;
+        f32 cloneDx = cloneObject->oPosX - sharedObject->oPosX;
+        f32 cloneDz = cloneObject->oPosZ - sharedObject->oPosZ;
+        f32 distance = sqrtf(cloneDx * cloneDx + cloneDz * cloneDz);
+        f32 separation = radius + otherRadius;
+        if (distance > 0.0f) {
+            // Move the replay away from the shared object, never through it.
+            // The shared object's authoritative position remains untouched.
+            cloneObject->oPosX = sharedObject->oPosX + cloneDx / distance * separation;
+            cloneObject->oPosZ = sharedObject->oPosZ + cloneDz / distance * separation;
+        } else {
+            // Exact overlaps have no direction from the subtraction. Choose a
+            // stable local direction instead of leaving the clone embedded.
+            cloneObject->oPosX = sharedObject->oPosX + separation;
+            cloneObject->oPosZ = sharedObject->oPosZ;
+        }
+    } else {
+        relativeRadius = radius + otherRadius > 0.0f ? radius / (radius + otherRadius) : 0.0f;
+        newCenterX = o->oPosX + dx * relativeRadius;
+        newCenterZ = o->oPosZ + dz * relativeRadius;
+
+        o->oPosX = newCenterX - radius * coss(angle);
+        o->oPosZ = newCenterZ - radius * sins(angle);
+        otherObject->oPosX = newCenterX + otherRadius * coss(angle);
+        otherObject->oPosZ = newCenterZ + otherRadius * sins(angle);
+    }
+
+    if (targetYaw != NULL && abs_angle_diff(o->oMoveAngleYaw, angle) < 0x4000) {
+        // Bounce off object (or it would, if the above atan2s bug were fixed)
+        *targetYaw = (s16)(angle - o->oMoveAngleYaw + angle + 0x8000);
+        return TRUE;
+    }
     return FALSE;
 }
 
@@ -732,7 +892,11 @@ void obj_set_knockback_action(s32 attackType) {
 
     o->oFlags &= ~OBJ_FLAG_SET_FACE_YAW_TO_MOVE_YAW;
 
-    struct Object* player = nearest_player_to_object(o);
+    // Knock back away from the actual attacker. If an older/direct attack
+    // path did not record one, never let a nearer replay redirect a real
+    // player's authoritative reaction.
+    struct MarioState *attacker = obj_get_attack_source(o);
+    struct Object *player = attacker != NULL ? attacker->marioObj : nearest_real_player_to_object(o);
     if (player) {
         o->oMoveAngleYaw = obj_angle_to_object(player, o);
     }
@@ -777,8 +941,10 @@ s32 obj_handle_attacks(struct ObjectHitbox *hitbox, s32 attackedMarioAction, u8 
 
     //! Die immediately if above lava
     if (obj_die_if_above_lava_and_health_non_positive()) {
+        obj_clear_attack_source_if_unretained(o);
         return 1;
-    } else if (o->oInteractStatus & INT_STATUS_INTERACTED) {
+    }
+    if (o->oInteractStatus & INT_STATUS_INTERACTED) {
         if (o->oInteractStatus & INT_STATUS_ATTACKED_MARIO) {
             if (o->oAction != attackedMarioAction) {
                 o->oAction = attackedMarioAction;
@@ -826,11 +992,13 @@ s32 obj_handle_attacks(struct ObjectHitbox *hitbox, s32 attackedMarioAction, u8 
             }
 
             o->oInteractStatus = 0;
+            obj_clear_attack_source_if_unretained(o);
             return attackType;
         }
     }
 
     o->oInteractStatus = 0;
+    obj_clear_attack_source_if_unretained(o);
     return 0;
 }
 
@@ -908,8 +1076,10 @@ s32 obj_check_attacks(struct ObjectHitbox *hitbox, s32 attackedMarioAction) {
 
     //! Dies immediately if above lava
     if (obj_die_if_above_lava_and_health_non_positive()) {
+        obj_clear_attack_source_if_unretained(o);
         return 1;
-    } else if (o->oInteractStatus & INT_STATUS_INTERACTED) {
+    }
+    if (o->oInteractStatus & INT_STATUS_INTERACTED) {
         if (o->oInteractStatus & INT_STATUS_ATTACKED_MARIO) {
             if (o->oAction != attackedMarioAction) {
                 o->oAction = attackedMarioAction;
@@ -919,11 +1089,13 @@ s32 obj_check_attacks(struct ObjectHitbox *hitbox, s32 attackedMarioAction) {
             attackType = o->oInteractStatus & INT_STATUS_ATTACK_MASK;
             obj_die_if_health_non_positive();
             o->oInteractStatus = 0;
+            obj_clear_attack_source_if_unretained(o);
             return attackType;
         }
     }
 
     o->oInteractStatus = 0;
+    obj_clear_attack_source_if_unretained(o);
     return 0;
 }
 
@@ -978,6 +1150,8 @@ void treat_far_home_as_mario(f32 threshold, RET s32* distanceToPlayer, RET s32* 
             *angleToPlayer = o->oAngleToMario;
         }
     } else {
+        // nearest_player_to_object() includes the active gameplay clone, so
+        // the original enemy targeting rule also works for the replay.
         struct Object* player = nearest_player_to_object(o);
         if (player) {
             dx = o->oHomeX - player->oPosX;

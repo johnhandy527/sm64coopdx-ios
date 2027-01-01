@@ -42,7 +42,8 @@ void bhv_tumbling_bridge_platform_loop(void) {
     }
     switch (o->oAction) {
         case 0:
-            if ((o->oInteractStatus & INT_STATUS_INTERACTED) || gMarioStates[0].marioObj->platform == o) {
+            if ((o->oInteractStatus & INT_STATUS_INTERACTED)
+                    || cur_obj_is_any_player_on_platform()) {
                 o->oAction++;
                 o->oTumblingBridgeUnkF4 = random_sign() * 0x80;
                 if (!(o->oInteractStatus & INT_STATUS_INTERACTED)) {

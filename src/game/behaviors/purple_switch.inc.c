@@ -14,10 +14,13 @@ void bhv_purple_switch_loop(void) {
     }
 
     u8 anyPlayerOnPlatform = FALSE;
+    struct MarioState *playerOnPlatform = NULL;
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
-        if (!is_player_active(&gMarioStates[i])) { continue; }
-        if (gMarioStates[i].marioObj && gMarioStates[i].marioObj->platform == o) {
+        struct MarioState *m = &gMarioStates[i];
+        if (!is_player_active(m)) { continue; }
+        if (m->marioObj && m->marioObj->platform == o) {
             anyPlayerOnPlatform = TRUE;
+            playerOnPlatform = m;
             break;
         }
     }
@@ -31,11 +34,11 @@ void bhv_purple_switch_loop(void) {
         case PURPLE_SWITCH_IDLE:
             cur_obj_set_model(smlua_model_util_load(E_MODEL_PURPLE_SWITCH));
             cur_obj_scale(1.5f);
-            if (gMarioObject && gMarioObject->platform == o && !(gMarioStates[0].action & MARIO_UNKNOWN_13)) {
-                if (lateral_dist_between_objects(o, gMarioObject) < 127.5) {
-                    o->oAction = PURPLE_SWITCH_PRESSED;
-                    network_send_object(o);
-                }
+            if (playerOnPlatform != NULL
+                    && !(playerOnPlatform->action & MARIO_UNKNOWN_13)
+                    && lateral_dist_between_objects(o, playerOnPlatform->marioObj) < 127.5) {
+                o->oAction = PURPLE_SWITCH_PRESSED;
+                network_send_object(o);
             }
             break;
         /**

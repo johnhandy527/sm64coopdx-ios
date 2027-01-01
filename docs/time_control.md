@@ -37,8 +37,9 @@ The panel gives you one button per action:
 | Slow Motion | runs one game iteration every 1/2 - 1/8 ticks |
 | Pause Time | freezes the world; input, menus and rendering stay alive |
 | Step One Frame | freezes the world and advances exactly one frame |
-| Record Ghost | records you for 3 minutes, then plays it back as a ghost |
+| Record Ghost Clone | records for the configured Ghost Length, then automatically rewinds to the start and plays a green ghost clone |
 | Ghost On / Off | shows or hides the ghost |
+| Settings → Race Dev Ghost | starts or stops a casual race against the course's red developer ghost, without a timer or best-time submission |
 | Settings | slot, speeds, rewind budget, snapshot rate, ghost length, HUD indicator, hotkeys |
 
 `Settings -> Hotkeys` lets you bind each action to a keyboard key or a controller
@@ -46,7 +47,7 @@ button (any button that the gamepad backend reports, including L3/R3 and the
 extra buttons).
 
 While a time control is active a small indicator appears under the FPS counter:
-`PAUSED`, `FF x4`, `SLOW 1/3`, `REWIND 42`, `REC 120/300`, `GHOST 45/300`.
+`PAUSED`, `FF x4`, `SLOW 1/3`, `REWIND 42`, `REC 120/300`, `GREEN GHOST 45/300`.
 It can be turned off with `Settings -> Show Time Indicator`.
 
 ## Default hotkeys
@@ -60,8 +61,9 @@ It can be turned off with `Settings -> Show Time Indicator`.
 | Slow Motion | F8 |
 | Pause Time | F10 |
 | Step One Frame | F11 |
-| Record | F12 |
-| Play Recording | F4 |
+| Record Ghost Clone | F12 |
+| Ghost On / Off | F4 |
+| Race Dev Ghost | F13 |
 
 Hotkeys work over the game, the pause menu and chat (chat is excluded so typing
 does not trigger them). They are matched on the raw scancode, so they do not steal
@@ -153,11 +155,25 @@ history is dropped instead of being applied to the wrong geometry.
 
 ## Record / ghost
 
-`Record Ghost` records the local Mario for `time_ghost_length` seconds (default
-180 s = 3 minutes, 30 frames per second) and then immediately plays that
-recording back as a translucent ghost standing in the level. The ghost loops, so you can race the
-route you just took. Pressing `Record Ghost` again throws the old recording away
-and starts a new one; `Ghost On / Off` shows or hides the existing ghost.
+`Record Ghost Clone` is the Blinx-style take. It uses `time_ghost_length`
+(default 180 s = 3 minutes at 30 frames per second; the Settings menu offers
+30 seconds through 10 minutes):
+
+1. **Record:** save an exact snapshot of the current game state, then record the
+   local Mario. The player is temporarily invulnerable during this take.
+2. **Rewind:** when the configured length is reached, or when **Record Ghost
+   Clone** is pressed again, restore that exact start snapshot. This is a dedicated snapshot,
+   not a guess based on the interval-based rewind ring, so the start is restored
+   even when that ring has no entry for it. The object pool and its list roots
+   are restored together, and the old local ghost is removed from the restored
+   pool.
+3. **Clone:** play the recorded route as a translucent **green ghost clone**.
+   It loops, so you can race the route you just took. `Ghost On / Off` shows or
+   hides the clone; starting another take replaces it.
+
+The temporary invulnerability ends with the rewind. Time trial uses its separate
+limited-frame recording API and does not perform this rewind or green recoloring;
+the developer ghost used by time trial and casual races remains red.
 
 ### What a frame holds
 
@@ -193,15 +209,39 @@ transform:
 * `modelState` is forced to `0x100 | 0x98`, which puts the model on the
   transparent layer at ~60% alpha, so the ghost reads as a ghost and never looks
   like a real player.
+* A Blinx-recorded local clone uses an object-scoped green palette in the Mario
+  colour callbacks. The developer ghost uses an object-scoped red palette. The
+  live player and an ordinary time-trial/local ghost keep their normal palettes,
+  even when multiple ghosts are visible together.
 
-The ghost is a real object, so it is part of a save state and shows up correctly
-after a load state or a rewind. It has no hitbox, no collision, no interactions
-and no network sync.
+The ghost is a real object, so ordinary save-state and rewind snapshots can
+include it. The Blinx start snapshot is handled separately: any previous local
+ghost in that restored pool is deactivated before the new clone spawns.
 
-Known cosmetic gaps: the torso/head tilt nodes and the player colour node look up
-the body state by player index rather than through the accessor, so those two
-details follow the live player instead of the recording. The cap, eyes, hands,
-wings and shading do follow the recording.
+Developer ghosts and direct/time-trial ghosts remain visual-only: no hitbox, no
+collision, no interactions and no network sync. The green **Record Ghost Clone**
+is deliberately different. It has a player hitbox and participates in local
+collision and interaction processing, including enemy targeting and physical
+interactions. Its coin/star/cap/extra-life pickups and gameplay counters are
+private to the clone; shared pickup status is restored so the real player can
+still collect the object. Recovery-heart healing is also private: the clone has
+its own spin accumulator and does not drive the shared heart's sound or rotation.
+Doors, warps, cannons, hoots, and dialog/cutscene entrances retain real-player
+ownership; clone contact with those objects provides physical separation rather
+than starting a shared transition. Only explicitly clone-local handlers run in
+the direct dispatcher; shared transitions, progression, grabs/rides, and other
+persistent object state use the physical fallback instead. A hazard which hurts
+the clone can produce a private combat/knockback reaction, but never writes
+`WAS_ATTACKED`, loot, death, or shared interaction status. Collision references
+are removed when an object unloads so a later replay frame cannot dispatch
+through a stale slot.
+The clone does not send network updates or advance the real player's save file,
+time trial, camera, dialog or warp progression.
+
+Known cosmetic gap: the torso/head tilt nodes still look up the body state by
+player index rather than through the accessor, so those details follow the live
+player instead of the recording. The colour callbacks use the ghost body-state
+accessor, and the cap, eyes, hands, wings and shading follow the recording.
 
 The recording is dropped if the level or area changes, because the recorded
 positions are only meaningful in the geometry they were taken in.
@@ -217,6 +257,7 @@ document: [dev_ghosts.md](dev_ghosts.md).
 ```
 key_time_save / key_time_load / key_time_rewind / key_time_fast_forward
 key_time_slow / key_time_pause / key_time_step / key_time_record / key_time_play
+key_time_trial / key_time_race
 time_fast_forward_speed   2..16   (game iterations per tick)
 time_slow_speed           2..16   (1/N game speed)
 time_rewind_memory_mb     8..512  (rewind ring budget)

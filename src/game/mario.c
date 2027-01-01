@@ -40,6 +40,7 @@
 #include "hardcoded.h"
 #include "pc/configfile.h"
 #include "pc/network/network.h"
+#include "pc/emulator/emu_ghost.h"
 #include "pc/lua/smlua.h"
 #include "pc/network/socket/socket.h"
 #include "bettercamera.h"
@@ -525,7 +526,8 @@ s32 mario_get_floor_class(struct MarioState *m) {
     }
 
     s32 floorClassOverride = 0;
-    if (smlua_call_event_hooks(HOOK_MARIO_OVERRIDE_FLOOR_CLASS, m, floorClass, &floorClassOverride)) {
+    if (!emu_ghost_interaction_is_active()
+            && smlua_call_event_hooks(HOOK_MARIO_OVERRIDE_FLOOR_CLASS, m, floorClass, &floorClassOverride)) {
         return floorClassOverride;
     }
 
@@ -1166,7 +1168,9 @@ static u32 set_mario_action_cutscene(struct MarioState *m, u32 action, UNUSED u3
 u32 set_mario_action(struct MarioState *m, u32 action, u32 actionArg) {
     if (!m) { return FALSE; }
     u32 actionOverride = 0;
-    smlua_call_event_hooks(HOOK_BEFORE_SET_MARIO_ACTION, m, action, actionArg, &actionOverride);
+    if (!emu_ghost_interaction_is_active()) {
+        smlua_call_event_hooks(HOOK_BEFORE_SET_MARIO_ACTION, m, action, actionArg, &actionOverride);
+    }
     if (actionOverride == 1) { return TRUE; }
     if (actionOverride != 0) { action = actionOverride; }
 
@@ -1202,7 +1206,9 @@ u32 set_mario_action(struct MarioState *m, u32 action, u32 actionArg) {
     m->actionState = 0;
     m->actionTimer = 0;
 
-    smlua_call_event_hooks(HOOK_ON_SET_MARIO_ACTION, m);
+    if (!emu_ghost_interaction_is_active()) {
+        smlua_call_event_hooks(HOOK_ON_SET_MARIO_ACTION, m);
+    }
 
     return TRUE;
 }
@@ -1727,6 +1733,7 @@ void set_submerged_cam_preset_and_spawn_bubbles(struct MarioState *m) {
  */
 void update_mario_health(struct MarioState *m) {
     if (!m) { return; }
+    bool gameplayGhost = emu_ghost_is_gameplay_state(m);
     s32 terrainIsSnow;
 
     if (m->health >= 0x100) {
@@ -1765,7 +1772,12 @@ void update_mario_health(struct MarioState *m) {
             m->health = 0x880;
         }
         if (m->health < 0x100) {
-            if (m != &gMarioStates[0]) {
+            if (gameplayGhost) {
+                // The clone has its own gameplay life. The ghost owner handles
+                // a depleted clone by restarting the recorded route; never
+                // apply this to the real player's lives or save state.
+                m->health = 0;
+            } else if (m != &gMarioStates[0]) {
                 // never kill remote marios
                 m->health = 0x100;
             } else {
@@ -2027,10 +2039,7 @@ s32 execute_mario_action(UNUSED struct Object *o) {
             // drop their held object
             if (gMarioState->heldObj != NULL) {
                 LOG_INFO("dropping held object");
-                u8 tmpPlayerIndex = gMarioState->playerIndex;
-                gMarioState->playerIndex = 0;
-                mario_drop_held_object(gMarioState);
-                gMarioState->playerIndex = tmpPlayerIndex;
+                mario_drop_held_object_remote_cleanup(gMarioState);
             }
 
             // no longer held by an object
@@ -2042,10 +2051,7 @@ s32 execute_mario_action(UNUSED struct Object *o) {
             // no longer riding object
             if (gMarioState->riddenObj != NULL) {
                 LOG_INFO("dropping ridden object");
-                u8 tmpPlayerIndex = gMarioState->playerIndex;
-                gMarioState->playerIndex = 0;
-                mario_stop_riding_object(gMarioState);
-                gMarioState->playerIndex = tmpPlayerIndex;
+                mario_stop_riding_object_remote_cleanup(gMarioState);
             }
 
             return 0;
@@ -2213,6 +2219,9 @@ s32 force_idle_state(struct MarioState* m) {
 
 void init_single_mario(struct MarioState* m) {
     if (!m) { return; }
+    // Warp/level initialization must not reset a live gameplay clone or
+    // initialize its private slot as though it were a network player.
+    if (emu_ghost_state_is_clone(m)) { return; }
 
     u16 playerIndex = m->playerIndex;
     struct SpawnInfo* spawnInfo = &gPlayerSpawnInfos[playerIndex];
@@ -2344,6 +2353,7 @@ void init_mario(void) {
 
 void init_mario_single_from_save_file(struct MarioState* m, u16 index) {
     if (!m) { return; }
+    if (emu_ghost_state_is_clone(m)) { return; }
     m->playerIndex = index;
     m->flags = 0;
     m->action = 0;
@@ -2374,7 +2384,7 @@ void init_mario_from_save_file(void) {
 
 void set_mario_particle_flags(struct MarioState* m, u32 flags, u8 clear) {
     if (!m) { return; }
-    if (m->playerIndex != 0) {
+    if (m->playerIndex != 0 && !emu_ghost_is_gameplay_state(m)) {
         return;
     }
 
@@ -2432,6 +2442,11 @@ void mario_update_wall(struct MarioState* m, struct WallCollisionData* wcd) {
 
 struct MarioState *get_mario_state_from_object(struct Object *o) {
     if (!o) { return NULL; }
+    if (o == emu_ghost_gameplay_object()) {
+        return emu_ghost_gameplay_state();
+    }
+    struct MarioState *ghostState = emu_ghost_mario_state_for(o);
+    if (ghostState != NULL) { return ghostState; }
     if (o->behavior != bhvMario) { return NULL; }
     s32 stateIndex = o->oBehParams - 1;
     if (stateIndex >= 0 && stateIndex < MAX_PLAYERS) {

@@ -65,9 +65,14 @@ void yoshi_walk_loop(void) {
         cur_obj_play_sound_2(SOUND_GENERAL_YOSHI_WALK);
 
     if (o->oInteractStatus == INT_STATUS_INTERACTED) {
-        struct MarioState* marioState = nearest_mario_state_to_object(o);
-        o->globalPlayerIndex = gNetworkPlayers[marioState->playerIndex].globalIndex;
-        o->oAction = YOSHI_ACT_TALK;
+        // Yoshi's dialog is owned by the real local player. A clone collision
+        // is physical only and must not start this presentation or claim the
+        // object's network identity.
+        struct MarioState* marioState = nearest_local_real_colliding_mario_state_to_object(o);
+        if (marioState != NULL) {
+            o->globalPlayerIndex = mario_network_global_index(marioState);
+            o->oAction = YOSHI_ACT_TALK;
+        }
     }
 
     if (o->oPosY < 2100.0f) {
@@ -98,9 +103,11 @@ void yoshi_idle_loop(void) {
 
     cur_obj_init_animation(0);
     if (o->oInteractStatus == INT_STATUS_INTERACTED) {
-        struct MarioState* marioState = nearest_mario_state_to_object(o);
-        o->globalPlayerIndex = gNetworkPlayers[marioState->playerIndex].globalIndex;
-        o->oAction = YOSHI_ACT_TALK;
+        struct MarioState* marioState = nearest_local_real_colliding_mario_state_to_object(o);
+        if (marioState != NULL) {
+            o->globalPlayerIndex = mario_network_global_index(marioState);
+            o->oAction = YOSHI_ACT_TALK;
+        }
     }
 
     // Credits; Yoshi appears at this position overlooking the castle near the end of the credits
@@ -212,7 +219,9 @@ void yoshi_give_present_loop(void) {
 
         if ((gGlobalTimer & 0x03) == 0) {
             play_sound(SOUND_MENU_YOSHI_GAIN_LIVES, gGlobalSoundSource);
-            gMarioState->numLives++;
+            // The present is awarded only to the real local player. Do not
+            // depend on the currently scoped behavior/player global here.
+            gMarioStates[0].numLives++;
         }
     }
 }
@@ -336,6 +345,7 @@ void bhv_yoshi_loop(void) {
     } else {
         sYoshiNeeded = false;
         for (u8 i = 0; i < MAX_PLAYERS; i++) {
+            if (emu_ghost_state_is_clone(&gMarioStates[i])) { continue; }
             if (gNetworkPlayers[i].currLevelNum == LEVEL_CASTLE_GROUNDS && !gMarioStates[i].specialTripleJump) {
                 sYoshiNeeded = true;
                 break;

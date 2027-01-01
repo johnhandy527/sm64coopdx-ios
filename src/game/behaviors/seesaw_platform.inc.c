@@ -50,12 +50,13 @@ void bhv_seesaw_platform_update(void) {
     f32 z = 0;
     u8 playersTouched = 0;
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
-        if (!is_player_active(&gMarioStates[i])) { continue; }
-        if (gMarioStates[i].marioObj == NULL) { continue; }
-        if (gMarioStates[i].marioObj->platform == o) {
-            x += gMarioStates[i].marioObj->oPosX;
-            y += gMarioStates[i].marioObj->oPosY;
-            z += gMarioStates[i].marioObj->oPosZ;
+        struct MarioState *m = &gMarioStates[i];
+        if (!is_player_active(m)) { continue; }
+        if (m->marioObj == NULL) { continue; }
+        if (m->marioObj->platform == o) {
+            x += m->marioObj->oPosX;
+            y += m->marioObj->oPosY;
+            z += m->marioObj->oPosZ;
             playersTouched++;
         }
     }

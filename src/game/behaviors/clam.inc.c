@@ -13,8 +13,11 @@ struct ObjectHitbox sClamShellHitbox = {
 };
 
 void clam_act_0(void) {
+    // Opening and closing the shared clam is progression state, not a
+    // clone-local reaction. Use a real-player target and keep the legacy
+    // slot-0 network ownership check intact.
     struct Object* player = nearest_player_to_object(o);
-    s32 distanceToPlayer = dist_between_objects(o, player);
+    s32 distanceToPlayer = player ? dist_between_objects(o, player) : 10000;
 
     if (cur_obj_init_anim_check_frame(0, 25)) {
         cur_obj_play_sound_2(SOUND_GENERAL_CLAM_SHELL3);

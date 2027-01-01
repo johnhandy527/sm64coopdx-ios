@@ -13,10 +13,11 @@ struct ObjectHitbox sSkullSlidingBoxHitbox = {
 };
 
 void bhv_sunken_ship_part_loop(void) {
-    if (o->oDistanceToMario > 10000.0f)
+    f32 distanceToMario = obj_distance_to_local_player(o);
+    if (distanceToMario > 10000.0f)
         o->oOpacity = 140;
     else
-        o->oOpacity = o->oDistanceToMario * 140.0f / 10000.0;
+        o->oOpacity = distanceToMario * 140.0f / 10000.0;
     cur_obj_disable_rendering();
 }
 
@@ -39,7 +40,8 @@ void bhv_ship_part_3_loop(void) {
     o->oFaceAngleRoll = sins(o->oShipPart3UnkF8) * 1024.0f;
     o->oAngleVelPitch = o->oFaceAnglePitch - sp1E;
     o->oAngleVelRoll = o->oFaceAngleRoll - sp1C;
-    if (gMarioObject && gMarioObject->oPosY > 1000.0f) {
+    struct Object *player = nearest_player_to_object(o);
+    if (player != NULL && player->oPosY > 1000.0f) {
         cur_obj_play_sound_1(SOUND_ENV_BOAT_ROCKING1);
     }
 }
@@ -104,7 +106,8 @@ void bhv_jrb_sliding_box_loop(void) {
     o->oJrbSlidingBoxUnkFC = sins(o->oJrbSlidingBoxUnkF8) * 20.0f;
     o->oJrbSlidingBoxUnkF8 += 0x100;
     o->oParentRelativePosZ += o->oJrbSlidingBoxUnkFC;
-    if (gMarioObject && gMarioObject->oPosY > 1000.0f) {
+    struct Object *player = nearest_player_to_object(o);
+    if (player != NULL && player->oPosY > 1000.0f) {
         if (absf(o->oJrbSlidingBoxUnkFC) > 3.0f) {
             cur_obj_play_sound_1(SOUND_AIR_ROUGH_SLIDE);
         }
@@ -115,7 +118,10 @@ void bhv_jrb_sliding_box_loop(void) {
         cur_obj_become_tangible();
     }
 
-    if (gMarioObject && obj_check_if_collided_with_object(o, gMarioObject)) {
+    // Only a real player may clear the shared sliding-box state. In
+    // particular, do not use gMarioObject here: it can be temporarily scoped
+    // to the gameplay clone while clone interactions are processed.
+    if (nearest_colliding_mario_state_to_object(o) != NULL) {
         o->oInteractStatus = 0;
         cur_obj_become_intangible();
     }

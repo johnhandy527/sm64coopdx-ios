@@ -54,12 +54,15 @@ void bhv_red_coin_loop(void) {
                 o->parentObj->oHiddenStarTriggerCounter = gCurrentArea->numRedCoins - redCoins;
             }
 
-            // Set the last person who interacted with a red coin to the
-            // parent so only they get the star cutscene.
-            struct MarioState *player = nearest_mario_state_to_object(o);
-            if (player) {
-                o->parentObj->oHiddenStarLastInteractedObject = player;
+            // Red coins are shared progression. Only a real-local collection
+            // chooses the cutscene recipient; clone-only collection leaves it
+            // empty rather than assigning the real player's slot zero.
+            struct MarioState *player = nearest_local_real_colliding_mario_state_to_object(o);
+            if (player == NULL
+                    && (gMarioStates[0].interactObj == o || gMarioStates[0].usedObj == o)) {
+                player = &gMarioStates[0];
             }
+            o->parentObj->oHiddenStarLastInteractedObject = player;
 
             // For JP version, play an identical sound for all coins.
 #ifdef VERSION_JP

@@ -248,6 +248,11 @@ static void klepto_act_dive_at_mario(void) {
     struct Object* player = marioState ? marioState->marioObj : NULL;
     s32 distanceToPlayer = player ? dist_between_objects(o, player) : 10000;
     s32 angleToPlayer = player ? obj_angle_to_object(o, player) : 0;
+    struct MarioState *realMarioState = &gMarioStates[0];
+    struct Object *realPlayer = (is_player_active(realMarioState) && realMarioState->visibleToObjects)
+        ? realMarioState->marioObj : NULL;
+    s32 realDistance = realPlayer ? dist_between_objects(o, realPlayer) : 10000;
+    f32 realDy = realPlayer ? (o->oPosY - realPlayer->oPosY) : o->oPosY;
 
     approach_f32_ptr(&o->oKleptoSpeed, 60.0f, 10.0f);
     if (o->oSoundStateID == 2) {
@@ -284,13 +289,14 @@ static void klepto_act_dive_at_mario(void) {
                 }
             }
 
-            if (marioState
-                && marioState->action != ACT_SLEEPING
-                && !(marioState->action & (ACT_FLAG_SHORT_HITBOX | ACT_FLAG_BUTT_OR_STOMACH_SLIDE))
-                && distanceToPlayer < 200.0f && dy > 50.0f && dy < 90.0f) {
-                if (sync_object_is_owned_locally(o->oSyncID) && mario_lose_cap_to_enemy(marioState, 1) && marioState->playerIndex == 0) {
+            if (realMarioState == &gMarioStates[0]
+                && realMarioState->action != ACT_SLEEPING
+                && !(realMarioState->action & (ACT_FLAG_SHORT_HITBOX | ACT_FLAG_BUTT_OR_STOMACH_SLIDE))
+                && realDistance < 200.0f && realDy > 50.0f && realDy < 90.0f) {
+                if (sync_object_is_owned_locally(o->oSyncID)
+                    && mario_lose_cap_to_enemy(realMarioState, 1)) {
                     o->oAnimState = KLEPTO_ANIM_STATE_HOLDING_CAP;
-                    o->globalPlayerIndex = gNetworkPlayers[marioState->playerIndex].globalIndex;
+                    o->globalPlayerIndex = gNetworkPlayers[realMarioState->playerIndex].globalIndex;
                     network_send_object(o);
                 }
             }
@@ -369,6 +375,9 @@ void obj_set_speed_to_zero(void) {
 
 void bhv_klepto_update(void) {
     struct MarioState *marioState = nearest_mario_state_to_object(o);
+    // Capture attribution before obj_handle_attacks consumes the status. Loot
+    // and save-flag changes require a real player, not merely proximity.
+    bool realLoot = obj_attack_has_real_player_attribution(o);
     struct Object *player = marioState ? marioState->marioObj : NULL;
     s32 angleToPlayer = player ? obj_angle_to_object(o, player) : 0;
 
@@ -412,10 +421,11 @@ void bhv_klepto_update(void) {
 
             u8 kleptoHoldingCap = (o->oAnimState == KLEPTO_ANIM_STATE_HOLDING_CAP);
 
-            if (sync_object_is_owned_locally(o->oSyncID) && kleptoHoldingCap) {
+            if (realLoot && sync_object_is_owned_locally(o->oSyncID) && kleptoHoldingCap) {
                 struct NetworkPlayer* np = network_player_from_global_index(o->globalPlayerIndex);
                 if (np == NULL) { np = gNetworkPlayerLocal; }
-                u8 modelIndex = (np->overrideModelIndex < CT_MAX) ? np->overrideModelIndex : 0;
+                u8 modelIndex = (np != NULL && np->overrideModelIndex < CT_MAX)
+                    ? np->overrideModelIndex : 0;
                 u32 capModel = gCharacters[modelIndex].capModelId;
 
                 gMarioStates[0].cap &= ~SAVE_FLAG_CAP_ON_KLEPTO;
@@ -429,19 +439,15 @@ void bhv_klepto_update(void) {
                     network_send_spawn_objects(spawn_objects, models, 1);
                 }
 
-            } else if (o->oAnimState == KLEPTO_ANIM_STATE_HOLDING_STAR) {
+            } else if (realLoot && o->oAnimState == KLEPTO_ANIM_STATE_HOLDING_STAR) {
                 f32* starPos = gLevelValues.starPositions.KleptoStarPos;
-                struct Object* star = spawn_default_star(starPos[0], starPos[1], starPos[2]);
-
-                // If we're not the closet to Klepto,
-                // Don't play the cutscene!
-                if (star != NULL && marioState != &gMarioStates[0]) {
-                    star->oStarSpawnExtCutsceneFlags = 0;
-                }
+                spawn_default_star(starPos[0], starPos[1], starPos[2]);
             }
 
             if (sync_object_is_owned_locally(o->oSyncID)) {
-                o->oAnimState = KLEPTO_ANIM_STATE_HOLDING_NOTHING;
+                // A clone may cause the shared hit reaction, but it cannot
+                // consume Klepto's cap/star holding state or grant its reward.
+                if (realLoot) { o->oAnimState = KLEPTO_ANIM_STATE_HOLDING_NOTHING; }
                 o->oAction = KLEPTO_ACT_STRUCK_BY_MARIO;
                 network_send_object(o);
             }

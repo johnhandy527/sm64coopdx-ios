@@ -18,6 +18,7 @@
 #include "mario_step.h"
 #include "memory.h"
 #include "obj_behaviors.h"
+#include "obj_behaviors_2.h"
 #include "object_helpers.h"
 #include "save_file.h"
 #include "seq_ids.h"
@@ -26,12 +27,14 @@
 #include "rumble_init.h"
 #include "object_collision.h"
 #include "object_list_processor.h"
+#include "spawn_object.h"
 #include "hardcoded.h"
 
 #include "pc/configfile.h"
 #include "pc/network/network.h"
 #include "pc/network/lag_compensation.h"
 #include "pc/emulator/emu_timetrial.h"
+#include "pc/emulator/emu_ghost.h"
 #include "pc/lua/smlua_hooks.h"
 #include "pc/lua/utils/smlua_obj_utils.h"
 
@@ -95,6 +98,37 @@ static u8 sJustTeleported = FALSE;
 u8 gPssSlideStarted = FALSE;
 extern u8 gLastCollectedStarOrKey;
 
+bool mario_is_local_player(struct MarioState *m) {
+    // Slot zero is the local player in this engine. Never infer identity from
+    // playerIndex: remote cleanup temporarily uses zero while dropping objects.
+    return m != NULL && m == &gMarioStates[0] && !emu_ghost_state_is_clone(m);
+}
+
+bool mario_is_local_interaction(struct MarioState *m) {
+    return mario_is_local_player(m) || emu_ghost_is_gameplay_state(m);
+}
+
+u8 mario_network_global_index(struct MarioState *m) {
+    if (m == NULL) { return 0; }
+    // The gameplay clone has no NetworkPlayer entry. Its packets are sent by
+    // the real local client, just like the clone's spawned objects.
+    if (mario_is_local_interaction(m)) {
+        return gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
+    }
+    if (m->playerIndex < MAX_PLAYERS) {
+        return gNetworkPlayers[m->playerIndex].globalIndex;
+    }
+    return 0;
+}
+
+static void play_mario_interaction_sound(struct MarioState *m, s32 sound) {
+    // Interaction audio is owned by the real player, not by the replay.
+    if (emu_ghost_is_gameplay_state(m)) { return; }
+    f32 *pos = (m != NULL && m->marioObj != NULL)
+        ? m->marioObj->header.gfx.cameraToObject : gGlobalSoundSource;
+    play_sound(sound, pos);
+}
+
 /**
  * Returns the type of cap Mario is wearing.
  */
@@ -152,7 +186,12 @@ u32 determine_interaction(struct MarioState *m, struct Object *o) {
     u32 interaction = 0;
     u32 action = m->action;
 
-    interaction = smlua_get_action_interaction_type(m);
+    // Mod action interaction tables are not ownership boundaries for a
+    // private handler. Use the built-in rules while the clone transaction is
+    // active; ordinary players retain the mod extension unchanged.
+    if (!emu_ghost_interaction_is_active()) {
+        interaction = smlua_get_action_interaction_type(m);
+    }
 
     // Interaction already set
     if (interaction != 0) {
@@ -273,7 +312,7 @@ u32 determine_interaction(struct MarioState *m, struct Object *o) {
  * Sets the interaction types for INT_STATUS_INTERACTED, INT_STATUS_WAS_ATTACKED
  */
 u32 attack_object(struct MarioState* m, struct Object *o, s32 interaction) {
-    if (!o) { return 0; }
+    if (!m || !o) { return 0; }
     u32 attackType = 0;
 
     switch (interaction) {
@@ -301,25 +340,51 @@ u32 attack_object(struct MarioState* m, struct Object *o, s32 interaction) {
             break;
     }
 
+    // The built-in enemy handlers consume this status on their next update.
+    // Keep the attacker outside Object/network data so knockback can use the
+    // correct direction without assigning the clone a network identity.
     o->oInteractStatus = attackType + (INT_STATUS_INTERACTED | INT_STATUS_WAS_ATTACKED);
-
-    smlua_call_event_hooks(HOOK_ON_ATTACK_OBJECT, m, o, interaction);
+    if (emu_ghost_is_gameplay_state(m)) { o->oInteractStatus |= INT_STATUS_CLONE_ATTACK; }
+    obj_set_attack_source(o, m);
+    // A real local attack is also the ownership proof used by boss/dialog
+    // handlers. The clone deliberately does not acquire this reference.
+    if (mario_is_local_player(m)) { m->interactObj = o; }
+    // Mod attack hooks are not a safe ownership boundary for a replay. The
+    // built-in transition above is the complete clone interaction.
+    if (!emu_ghost_is_gameplay_state(m)) {
+        smlua_call_event_hooks(HOOK_ON_ATTACK_OBJECT, m, o, interaction);
+    }
     return attackType;
 }
 
-void mario_stop_riding_object(struct MarioState *m) {
-    if (!m || m->riddenObj == NULL || m->playerIndex != 0) { return; }
+static void mario_stop_riding_object_impl(struct MarioState *m, bool remoteCleanup) {
+    if (!m || m->riddenObj == NULL) { return; }
+    bool localInteraction = mario_is_local_interaction(m);
+    if (!localInteraction && !remoteCleanup) { return; }
 
+    bool localPlayer = mario_is_local_player(m);
+    if (emu_ghost_is_gameplay_state(m)) {
+        m->riddenObj = NULL;
+        return;
+    }
     m->riddenObj->oInteractStatus = INT_STATUS_STOP_RIDING;
-    if (m->riddenObj->oSyncID != 0) {
+    if ((localInteraction || remoteCleanup) && m->riddenObj->oSyncID != 0) {
         network_send_object_reliability(m->riddenObj, TRUE);
     }
-    stop_shell_music();
+    if (localPlayer) { stop_shell_music(); }
     m->riddenObj = NULL;
 }
 
+void mario_stop_riding_object(struct MarioState *m) {
+    mario_stop_riding_object_impl(m, false);
+}
+
+void mario_stop_riding_object_remote_cleanup(struct MarioState *m) {
+    mario_stop_riding_object_impl(m, true);
+}
+
 void mario_grab_used_object(struct MarioState *m) {
-    if (!m) { return; }
+    if (!m || !mario_is_local_interaction(m) || emu_ghost_is_gameplay_state(m)) { return; }
     if (m->usedObj == NULL || m->usedObj->oHeldState == HELD_HELD) { return; }
     if (m->heldObj == NULL && m->usedObj != NULL) {
         // prevent grabbing a non-grabbable object
@@ -330,12 +395,19 @@ void mario_grab_used_object(struct MarioState *m) {
     }
 }
 
-void mario_drop_held_object(struct MarioState *m) {
+static void mario_drop_held_object_impl(struct MarioState *m, bool remoteCleanup) {
     if (!m) { return; }
-    if (m->playerIndex != 0) { return; }
+    bool localInteraction = mario_is_local_interaction(m);
+    if (!localInteraction && !remoteCleanup) { return; }
 
+    bool localPlayer = mario_is_local_player(m);
+    if (emu_ghost_is_gameplay_state(m)) {
+        m->heldObj = NULL;
+        return;
+    }
     if (m->heldObj != NULL) {
-        if (m->heldObj->behavior == segmented_to_virtual(smlua_override_behavior(bhvKoopaShellUnderwater))) {
+        if (localPlayer
+                && m->heldObj->behavior == segmented_to_virtual(smlua_override_behavior(bhvKoopaShellUnderwater))) {
             stop_shell_music();
         }
 
@@ -352,7 +424,7 @@ void mario_drop_held_object(struct MarioState *m) {
 
         m->heldObj->oMoveAngleYaw = m->faceAngle[1];
 
-        if (m->heldObj->oSyncID != 0) {
+        if ((localInteraction || remoteCleanup) && m->heldObj->oSyncID != 0) {
             network_send_object(m->heldObj);
         }
 
@@ -360,9 +432,20 @@ void mario_drop_held_object(struct MarioState *m) {
     }
 }
 
+void mario_drop_held_object(struct MarioState *m) {
+    mario_drop_held_object_impl(m, false);
+}
+
+void mario_drop_held_object_remote_cleanup(struct MarioState *m) {
+    mario_drop_held_object_impl(m, true);
+}
+
 void mario_throw_held_object(struct MarioState *m) {
-    if (!m) { return; }
-    if (m->playerIndex != 0) { return; }
+    if (!m || !mario_is_local_interaction(m)) { return; }
+    if (emu_ghost_is_gameplay_state(m)) {
+        m->heldObj = NULL;
+        return;
+    }
 
     if (m->heldObj != NULL) {
         if (m->heldObj->behavior == segmented_to_virtual(smlua_override_behavior(bhvKoopaShellUnderwater))) {
@@ -380,6 +463,8 @@ void mario_throw_held_object(struct MarioState *m) {
         m->heldObj->oMoveAngleYaw = m->faceAngle[1];
 
         if (m->heldObj->oSyncID != 0) {
+            // The clone is a local cooperative actor; object packets retain
+            // the real local client's network identity.
             network_send_object(m->heldObj);
         }
 
@@ -392,9 +477,12 @@ void mario_stop_riding_and_holding(struct MarioState *m) {
     mario_drop_held_object(m);
     mario_stop_riding_object(m);
 
-    if (m->action == ACT_RIDING_HOOT && m->usedObj != NULL) {
+    if (mario_is_local_player(m)
+            && m->action == ACT_RIDING_HOOT && m->usedObj != NULL) {
         m->usedObj->oInteractStatus = 0;
         m->usedObj->oHootMarioReleaseTime = gGlobalTimer;
+    } else if (emu_ghost_is_gameplay_state(m)) {
+        m->usedObj = NULL;
     }
 }
 
@@ -409,8 +497,7 @@ bool does_mario_have_blown_cap(struct MarioState *m) {
 }
 
 void mario_blow_off_cap(struct MarioState *m, f32 capSpeed) {
-    if (!m) { return; }
-    if (m->playerIndex != 0) { return; }
+    if (!m || !mario_is_local_interaction(m)) { return; }
     if (!does_mario_have_normal_cap_on_head(m) || does_mario_have_blown_cap(m)) { return; }
 
     m->cap = SAVE_FLAG_CAP_ON_MR_BLIZZARD;
@@ -418,10 +505,19 @@ void mario_blow_off_cap(struct MarioState *m, f32 capSpeed) {
     m->flags &= ~(MARIO_NORMAL_CAP | MARIO_CAP_ON_HEAD);
 
     u8 capModel = m->character->capModelId;
+    bool gameplayGhost = emu_ghost_is_gameplay_state(m);
+    if (gameplayGhost) { spawn_object_request_non_sync(); }
     struct Object *capObject = spawn_object(m->marioObj, capModel, bhvNormalCap);
+    if (gameplayGhost) { spawn_object_cancel_non_sync_request(); }
     if (capObject == NULL) { return; }
-    capObject->globalPlayerIndex = gNetworkPlayers[m->playerIndex].globalIndex;
-    capObject->oBehParams = m->playerIndex + 1;
+    // A clone's cap is local scenery, not a new synchronized object. Its zero
+    // behavior parameter and private marker also suppress normal-cap save
+    // flag writes in the cap behavior.
+    capObject->globalPlayerIndex = gameplayGhost ? 0
+        : (gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0);
+    capObject->oBehParams = gameplayGhost ? 0 : m->playerIndex + 1;
+    emu_ghost_set_object_clone_marked(capObject, gameplayGhost);
+    if (gameplayGhost) { capObject->coopFlags |= COOP_OBJ_FLAG_NON_SYNC; }
 
     capObject->oPosY += (m->action & ACT_FLAG_SHORT_HITBOX) ? 120.0f : 180.0f;
     capObject->oForwardVel = capSpeed;
@@ -431,21 +527,21 @@ void mario_blow_off_cap(struct MarioState *m, f32 capSpeed) {
         capObject->oMoveAngleYaw = (s16)(capObject->oMoveAngleYaw + 0x8000);
     }
 
-    // set as it's own parent so we can spawn it over the network
     capObject->parentObj = capObject;
-
-    struct Object* spawn_objects[] = { capObject };
-    u32 models[] = { capModel };
-    network_send_spawn_objects(spawn_objects, models, 1);
+    if (!gameplayGhost) {
+        struct Object* spawn_objects[] = { capObject };
+        u32 models[] = { capModel };
+        network_send_spawn_objects(spawn_objects, models, 1);
+    }
 }
 
 u32 mario_lose_cap_to_enemy(struct MarioState* m, u32 arg) {
     if (!m) { return FALSE; }
-    if (m->playerIndex != 0) { return FALSE; }
+    if (!mario_is_local_interaction(m)) { return FALSE; }
     u32 wasWearingCap = FALSE;
 
     if (does_mario_have_normal_cap_on_head(m)) {
-        gMarioStates[0].cap = (arg == 1 ? SAVE_FLAG_CAP_ON_KLEPTO : SAVE_FLAG_CAP_ON_UKIKI);
+        m->cap = (arg == 1 ? SAVE_FLAG_CAP_ON_KLEPTO : SAVE_FLAG_CAP_ON_UKIKI);
         m->flags &= ~(MARIO_NORMAL_CAP | MARIO_CAP_ON_HEAD);
         wasWearingCap = TRUE;
     }
@@ -454,9 +550,13 @@ u32 mario_lose_cap_to_enemy(struct MarioState* m, u32 arg) {
 }
 
 void mario_retrieve_cap(struct MarioState* m) {
-    if (!m) { return; }
+    if (!m || !mario_is_local_interaction(m)) { return; }
     mario_drop_held_object(m);
-    save_file_clear_flags(SAVE_FLAG_CAP_ON_KLEPTO | SAVE_FLAG_CAP_ON_UKIKI);
+    // Only the real local player can clear the shared cap save flags. The
+    // clone clears just its private cap state.
+    if (mario_is_local_player(m)) {
+        save_file_clear_flags(SAVE_FLAG_CAP_ON_KLEPTO | SAVE_FLAG_CAP_ON_UKIKI);
+    }
     m->cap &= ~(SAVE_FLAG_CAP_ON_KLEPTO | SAVE_FLAG_CAP_ON_UKIKI);
     m->flags &= ~MARIO_CAP_ON_HEAD;
     m->flags |= MARIO_NORMAL_CAP | MARIO_CAP_IN_HAND;
@@ -480,18 +580,17 @@ u32 able_to_grab_object(struct MarioState *m, UNUSED struct Object *o) {
 }
 
 struct Object *mario_get_collided_object(struct MarioState *m, u32 interactType) {
-    if (!m) { return NULL; }
-    s32 i;
-    struct Object *object;
-
-    for (i = 0; i < m->marioObj->numCollidedObjs; i++) {
-        object = m->marioObj->collidedObjs[i];
-
-        if (object != NULL && object->oInteractType == interactType) {
+    if (!m || m->marioObj == NULL) { return NULL; }
+    s32 count = object_collision_contact_count(m->marioObj);
+    for (s32 i = 0; i < count; i++) {
+        struct Object *object = object_collision_contact_at(m->marioObj, i);
+        // Interaction types are bit flags. Objects can combine a pickup or
+        // hazard with another interaction (for example a coin with damage),
+        // so an exact equality check would make that contact invisible.
+        if (object != NULL && (object->oInteractType & interactType) != 0) {
             return object;
         }
     }
-
     return NULL;
 }
 
@@ -500,7 +599,7 @@ u32 mario_check_object_grab(struct MarioState *m) {
     u32 result = FALSE;
     const BehaviorScript *script;
 
-    if (m->playerIndex != 0) { return FALSE; }
+    if (!mario_is_local_interaction(m) || emu_ghost_is_gameplay_state(m)) { return FALSE; }
     if (m->interactObj == NULL || m->interactObj->oHeldState == HELD_HELD) { return FALSE; }
 
     if (m->input & INPUT_INTERACT_OBJ_GRABBABLE) {
@@ -604,7 +703,7 @@ void bounce_off_object(struct MarioState *m, struct Object *o, f32 velY) {
 
     m->flags &= ~MARIO_UNKNOWN_08;
 
-    play_sound(SOUND_ACTION_BOUNCE_OFF_OBJECT, m->marioObj->header.gfx.cameraToObject);
+    play_mario_interaction_sound(m, SOUND_ACTION_BOUNCE_OFF_OBJECT);
 }
 
 void hit_object_from_below(struct MarioState *m, UNUSED struct Object *o) {
@@ -749,7 +848,7 @@ u32 determine_knockback_action(struct MarioState *m, RET bool *isPlayerAttack) {
 }
 
 void push_mario_out_of_object(struct MarioState *m, struct Object *o, f32 padding) {
-    if (!m || !o) { return; }
+    if (!m || !o || !m->marioObj) { return; }
     f32 minDistance = o->hitboxRadius + m->marioObj->hitboxRadius + padding;
 
     f32 offsetX = m->pos[0] - o->oPosX;
@@ -805,7 +904,7 @@ void bounce_back_from_attack(struct MarioState *m, u32 interaction) {
     }
 
     if (interaction & (INT_PUNCH | INT_KICK | INT_TRIP | INT_FAST_ATTACK_OR_SHELL)) {
-        play_sound(SOUND_ACTION_HIT_2, m->marioObj->header.gfx.cameraToObject);
+        play_mario_interaction_sound(m, SOUND_ACTION_HIT_2);
     }
 }
 
@@ -848,6 +947,15 @@ u32 take_damage_from_interact_object(struct MarioState *m) {
     }
 
     m->hurtCounter += 4 * damage;
+    if (emu_ghost_is_gameplay_state(m) && damage > 0) {
+        // Private handlers do not write the shared object's interaction status.
+        // Use the clone's own cooldown and delay flag instead so one hazard
+        // cannot drain it on every frame.
+        if (m->invincTimer >= 0 && m->invincTimer < 2) { m->invincTimer = 2; }
+        if (!(m->interactObj->oInteractionSubtype & INT_SUBTYPE_DELAY_INVINCIBILITY)) {
+            sDelayInvincTimer = TRUE;
+        }
+    }
 
     queue_rumble_data_mario(m, 5, 80);
     if (m->playerIndex == 0) { set_camera_shake_from_hit(shake); }
@@ -857,10 +965,14 @@ u32 take_damage_from_interact_object(struct MarioState *m) {
 u32 take_damage_and_knock_back(struct MarioState *m, struct Object *o) {
     if (!m || !o) { return FALSE; }
     u32 damage;
+    bool gameplayGhost = emu_ghost_is_gameplay_state(m);
+    struct Object *savedInteractObj = m->interactObj;
 
     if (!gInteractionInvulnerable && !(m->flags & MARIO_VANISH_CAP)
         && !(o->oInteractionSubtype & INT_SUBTYPE_DELAY_INVINCIBILITY)) {
-        o->oInteractStatus = INT_STATUS_INTERACTED | INT_STATUS_ATTACKED_MARIO;
+        if (!gameplayGhost) {
+            o->oInteractStatus = INT_STATUS_INTERACTED | INT_STATUS_ATTACKED_MARIO;
+        }
         m->interactObj = o;
 
         damage = take_damage_from_interact_object(m);
@@ -877,7 +989,10 @@ u32 take_damage_and_knock_back(struct MarioState *m, struct Object *o) {
 
         bool isPlayerAttack = false;
         u32 knockbackAction = determine_knockback_action(m, &isPlayerAttack);
-        return drop_and_set_mario_action(m, knockbackAction, damage | (isPlayerAttack ? PVP_ATTACK_KNOCKBACK_ACTION_ARG : 0));
+        u32 result = drop_and_set_mario_action(m, knockbackAction,
+            damage | (isPlayerAttack ? PVP_ATTACK_KNOCKBACK_ACTION_ARG : 0));
+        if (gameplayGhost) { m->interactObj = savedInteractObj; }
+        return result;
     }
 
     return FALSE;
@@ -895,18 +1010,32 @@ void reset_mario_pitch(struct MarioState *m) {
 
 u32 interact_coin(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
-    if (m != &gMarioStates[0] || (gDjuiInMainMenu && gCurrLevelNum == LEVEL_TTM)) {
-        // only collect locally
+    if (!mario_is_local_interaction(m) || (gDjuiInMainMenu && gCurrLevelNum == LEVEL_TTM)) {
         return FALSE;
     }
 
+    bool gameplayGhost = emu_ghost_is_gameplay_state(m);
+    if (gameplayGhost) {
+        // A replay consumes only its own private pickup. In particular, do not
+        // write the shared object's status or send a collect-coin packet: an
+        // older receiver cannot safely distinguish that transition.
+        if (emu_ghost_pickup_consumed(o)) { return TRUE; }
+        emu_ghost_mark_pickup_consumed(o);
+        m->numCoins += o->oDamageOrCoinValue;
+        m->healCounter += 4 * o->oDamageOrCoinValue;
+        return TRUE;
+    }
+
+    s32 oldCoins = m->numCoins;
     m->numCoins += o->oDamageOrCoinValue;
     m->healCounter += 4 * o->oDamageOrCoinValue;
-
     o->oInteractStatus = INT_STATUS_INTERACTED;
+    emu_ghost_set_object_clone_marked(o, false);
 
-    if (COURSE_IS_MAIN_COURSE(gCurrCourseNum) && m->numCoins - o->oDamageOrCoinValue < gLevelValues.coinsRequiredForCoinStar
-        && m->numCoins >= gLevelValues.coinsRequiredForCoinStar) {
+    if (COURSE_IS_MAIN_COURSE(gCurrCourseNum)
+        && oldCoins < gLevelValues.coinsRequiredForCoinStar
+        && m->numCoins >= gLevelValues.coinsRequiredForCoinStar
+        && m->marioObj != NULL) {
         bhv_spawn_star_no_level_exit(m->marioObj, 6, FALSE);
     }
 
@@ -915,21 +1044,53 @@ u32 interact_coin(struct MarioState *m, UNUSED u32 interactType, struct Object *
     }
 
     network_send_collect_coin(o);
-
     return FALSE;
 }
 
 u32 interact_water_ring(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
-    if (!m || !o) { return FALSE; }
+    if (!m || !o || !mario_is_local_interaction(m)) { return FALSE; }
     m->healCounter += 4 * o->oDamageOrCoinValue;
+
+    if (emu_ghost_is_gameplay_state(m)) {
+        // Healing is private. Ring crossing/sequence ownership remains with
+        // real players because this behavior has no clone collection packet.
+        if (!emu_ghost_pickup_consumed(o)) {
+            emu_ghost_mark_pickup_consumed(o);
+        }
+        return TRUE;
+    }
+
     o->oInteractStatus = INT_STATUS_INTERACTED;
     return FALSE;
 }
 
 u32 interact_star_or_key(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
-    // only allow for local player
-    if (m != &gMarioStates[0]) { return FALSE; }
+    // only allow for the local player or the gameplay Blinx clone
+    if (!mario_is_local_interaction(m)) { return FALSE; }
+    bool localPlayer = mario_is_local_player(m);
+    bool gameplayGhost = emu_ghost_is_gameplay_state(m);
+    struct MarioState *savePlayer = gameplayGhost ? &gMarioStates[0] : m;
+    bool networkCollection = localPlayer || gameplayGhost;
+    bool saveCollection = localPlayer;
+    bool isKey = o->behavior == smlua_override_behavior(bhvBowserKey);
+
+    if (gameplayGhost) {
+        // Star collection is a save/progression transition, not a shared enemy
+        // reaction. Keep the replay's consumption and counter private, leave
+        // the shared star available to real players, and send no star packet.
+        if (emu_ghost_pickup_consumed(o)) { return TRUE; }
+        if (m->health < 0x100) { return FALSE; }
+        emu_ghost_mark_pickup_consumed(o);
+        mario_stop_riding_and_holding(m);
+        if (gLevelValues.starHeal) {
+            m->healCounter = 31;
+            m->hurtCounter = 0;
+        }
+        if (!isKey) { m->numStars++; }
+        set_mario_action(m, ACT_IDLE, 0);
+        return TRUE;
+    }
 
     u32 starIndex;
     u32 starGrabAction = ACT_STAR_DANCE_EXIT;
@@ -938,15 +1099,20 @@ u32 interact_star_or_key(struct MarioState *m, UNUSED u32 interactType, struct O
 
     u8 stayInLevelCommon = !(gCurrLevelNum == LEVEL_BOWSER_1 || gCurrLevelNum == LEVEL_BOWSER_2 || gCurrLevelNum == LEVEL_BOWSER_3);
     if (stayInLevelCommon && gServerSettings.stayInLevelAfterStar) { noExit = TRUE; }
-    gLastCollectedStarOrKey = o->behavior == smlua_override_behavior(bhvBowserKey);
+    if (localPlayer) {
+        gLastCollectedStarOrKey = isKey;
+    }
 
     if (m->health >= 0x100) {
 
         if (gServerSettings.stayInLevelAfterStar != STAR_NON_STOP) {
+            // This releases only the acting state's held/ride references. For
+            // the clone these are private references; the real player's
+            // inventory is not touched.
             mario_stop_riding_and_holding(m);
         }
 
-        queue_rumble_data_mario(m, 5, 80);
+        if (!gameplayGhost) { queue_rumble_data_mario(m, 5, 80); }
 
         if (!noExit) {
             m->hurtCounter = 0;
@@ -985,40 +1151,53 @@ u32 interact_star_or_key(struct MarioState *m, UNUSED u32 interactType, struct O
         }
 
         o->oInteractStatus = INT_STATUS_INTERACTED;
+        emu_ghost_set_object_clone_marked(o, gameplayGhost);
         m->interactObj = o;
         m->usedObj = o;
 
         starIndex = (o->oBehParams >> 24) & (gLevelValues.useGlobalStarIds ? 0xFF : 0x1F);
 
-        if (m == &gMarioStates[0]) {
-            // sync the star collection
-            network_send_collect_star(o, m->numCoins, starIndex);
-            // a Bowser key is not a star: it must not finish a time trial early
-            if (!gLastCollectedStarOrKey) { emu_time_trial_note_star_collected(); }
-        }
-        save_file_collect_star_or_key(m->numCoins, starIndex, 0);
+        if (networkCollection) {
+            // Propagate the shared object transition, but keep the replay from
+            // owning this client's save file, time trial, or presentation.
+            network_send_collect_star(o, savePlayer->numCoins, starIndex);
+            if (saveCollection) {
+                if (!isKey) { emu_time_trial_note_star_collected(); }
+                save_file_collect_star_or_key(savePlayer->numCoins, starIndex, 0);
 
-        s32 numStars = save_file_get_total_star_count(gCurrSaveFileNum - 1, COURSE_MIN - 1, COURSE_MAX - 1);
-        for (s32 i = 0; i < MAX_PLAYERS; i++) {
-            gMarioStates[i].numStars = numStars;
+                s32 numStars = save_file_get_total_star_count(gCurrSaveFileNum - 1, COURSE_MIN - 1, COURSE_MAX - 1);
+                for (s32 i = 0; i < MAX_PLAYERS; i++) {
+                    gMarioStates[i].numStars = numStars;
+                }
+            }
+
+            if (localPlayer && !noExit) {
+                drop_queued_background_music();
+                fadeout_level_music(126);
+            }
         }
 
-        if (!noExit) {
-            drop_queued_background_music();
-            fadeout_level_music(126);
-        }
-
-        play_sound(SOUND_MENU_STAR_SOUND, m->marioObj->header.gfx.cameraToObject);
+        if (!gameplayGhost) {
+            play_mario_interaction_sound(m, SOUND_MENU_STAR_SOUND);
 #ifndef VERSION_JP
-        update_mario_sound_and_camera(m);
+            update_mario_sound_and_camera(m);
 #endif
+        }
 
-        if (grandStar) {
+        if (grandStar && localPlayer) {
             return set_mario_action(m, ACT_JUMBO_STAR_CUTSCENE, 0);
         }
-        save_file_do_save(gCurrSaveFileNum - 1, TRUE);
+        if (gameplayGhost) {
+            // The shared save/network transition is complete. Only the
+            // replay's own cutscene/audio presentation is suppressed.
+            set_mario_action(m, ACT_IDLE, 0);
+            return TRUE;
+        }
+        if (localPlayer) {
+            save_file_do_save(gCurrSaveFileNum - 1, TRUE);
+        }
 
-        if (noExit && gServerSettings.stayInLevelAfterStar == STAR_NON_STOP) {
+        if (localPlayer && noExit && gServerSettings.stayInLevelAfterStar == STAR_NON_STOP) {
             return TRUE;
         }
 
@@ -1030,7 +1209,14 @@ u32 interact_star_or_key(struct MarioState *m, UNUSED u32 interactType, struct O
 
 u32 interact_bbh_entrance(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
-    if (m->playerIndex != 0) { return FALSE; }
+    if (!mario_is_local_interaction(m)) { return FALSE; }
+    if (emu_ghost_is_gameplay_state(m)) {
+        // This transition belongs to the real local player. A replay contact
+        // is physical only; it cannot start a warp, dialog, save, or shared
+        // object action.
+        push_mario_out_of_object(m, o, 2.0f);
+        return FALSE;
+    }
     if (m->action != ACT_BBH_ENTER_SPIN && m->action != ACT_BBH_ENTER_JUMP) {
         mario_stop_riding_and_holding(m);
 
@@ -1056,12 +1242,18 @@ u32 interact_warp(struct MarioState *m, UNUSED u32 interactType, struct Object *
         return FALSE;
     }
 
-    if (m != &gMarioStates[0]) {
+    if (!mario_is_local_interaction(m)) {
         // don't do for remote players
         return FALSE;
     }
-
+    if (emu_ghost_is_gameplay_state(m)) {
+        // Pipe/level transitions and fade warps are real-player presentation.
+        push_mario_out_of_object(m, o, 2.0f);
+        return FALSE;
+    }
     if (o->oInteractionSubtype & INT_SUBTYPE_FADING_WARP) {
+        // A gameplay replay cannot independently advance the real player's
+        // warp or cutscene state.
         action = m->action;
 
         if (action == ACT_TELEPORT_FADE_IN) {
@@ -1084,10 +1276,10 @@ u32 interact_warp(struct MarioState *m, UNUSED u32 interactType, struct Object *
             m->usedObj = o;
 
             if (o->collisionData == segmented_to_virtual(warp_pipe_seg3_collision_03009AC8)) {
-                play_sound(SOUND_MENU_ENTER_PIPE, m->marioObj->header.gfx.cameraToObject);
+                play_mario_interaction_sound(m, SOUND_MENU_ENTER_PIPE);
                 queue_rumble_data_mario(m, 15, 80);
             } else {
-                play_sound(SOUND_MENU_ENTER_HOLE, m->marioObj->header.gfx.cameraToObject);
+                play_mario_interaction_sound(m, SOUND_MENU_ENTER_HOLE);
                 queue_rumble_data_mario(m, 12, 80);
             }
 
@@ -1101,7 +1293,7 @@ u32 interact_warp(struct MarioState *m, UNUSED u32 interactType, struct Object *
 
 u32 display_door_dialog(struct MarioState *m, u32 actionArg) {
     if (!m) { return FALSE; }
-    if (m != &gMarioStates[0]) { return FALSE; }
+    if (!mario_is_local_player(m)) { return FALSE; }
     return (!sDisplayingDoorText) ? set_mario_action(m, ACT_READING_AUTOMATIC_DIALOG, actionArg) : FALSE;
 }
 
@@ -1124,6 +1316,14 @@ u8 prevent_interact_door(struct MarioState* m, struct Object* o) {
 
 u32 interact_warp_door(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
+    if (!mario_is_local_interaction(m)) { return FALSE; }
+    if (emu_ghost_is_gameplay_state(m)) {
+        // This transition belongs to the real local player. A replay contact
+        // is physical only; it cannot start a warp, dialog, save, or shared
+        // object action.
+        push_mario_out_of_object(m, o, 2.0f);
+        return FALSE;
+    }
     u32 doorAction = 0;
     u32 saveFlags = save_file_get_flags();
     s16 warpDoorId = o->oBehParams >> 24;
@@ -1217,11 +1417,20 @@ u32 get_door_save_file_flag(struct Object *door) {
 
 u32 interact_door(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
-    if (m->playerIndex != 0 && o == NULL) { return FALSE; }
+    if (!mario_is_local_interaction(m)) { return FALSE; }
+    if (emu_ghost_is_gameplay_state(m)) {
+        // This transition belongs to the real local player. A replay contact
+        // is physical only; it cannot start a warp, dialog, save, or shared
+        // object action.
+        push_mario_out_of_object(m, o, 2.0f);
+        return FALSE;
+    }
     s16 requiredNumStars = (u32)o->oBehParams >> 24;
     s16 numStars = save_file_get_total_star_count(gCurrSaveFileNum - 1, COURSE_MIN - 1, COURSE_MAX - 1);
 
     if (o->oAction != 0) { return FALSE; }
+
+    u32 doorSaveFileFlag = get_door_save_file_flag(o);
 
     // prevent interacting with the same door as someone unlocking it
     if (prevent_interact_door(m, o)) { return FALSE; }
@@ -1230,7 +1439,6 @@ u32 interact_door(struct MarioState *m, UNUSED u32 interactType, struct Object *
         if (numStars >= requiredNumStars) {
             u32 actionArg = should_push_or_pull_door(m, o);
             u32 enterDoorAction;
-            u32 doorSaveFileFlag;
 
             if (actionArg & 0x00000001) {
                 enterDoorAction = ACT_PULLING_DOOR;
@@ -1238,7 +1446,6 @@ u32 interact_door(struct MarioState *m, UNUSED u32 interactType, struct Object *
                 enterDoorAction = ACT_PUSHING_DOOR;
             }
 
-            doorSaveFileFlag = get_door_save_file_flag(o);
             m->interactObj = o;
             m->usedObj = o;
 
@@ -1292,7 +1499,14 @@ u32 interact_door(struct MarioState *m, UNUSED u32 interactType, struct Object *
 u32 interact_cannon_base(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
     if (o->oAction != 0) { return FALSE; }
-    if (m->playerIndex != 0) { return FALSE; }
+    if (!mario_is_local_interaction(m)) { return FALSE; }
+    if (emu_ghost_is_gameplay_state(m)) {
+        // This transition belongs to the real local player. A replay contact
+        // is physical only; it cannot start a warp, dialog, save, or shared
+        // object action.
+        push_mario_out_of_object(m, o, 2.0f);
+        return FALSE;
+    }
 
     if (m->action != ACT_IN_CANNON) {
         mario_stop_riding_and_holding(m);
@@ -1441,12 +1655,20 @@ u8 passes_pvp_interaction_checks(struct MarioState* attacker, struct MarioState*
 }
 
 u32 interact_player(struct MarioState* m, UNUSED u32 interactType, struct Object* o) {
+    if (!m || !o) { return FALSE; }
+    if (emu_ghost_is_gameplay_state(m) && emu_ghost_interaction_is_active()) {
+        // The other player remains authoritative. The snapshot transaction
+        // gives the clone a local separation response without PvP damage,
+        // bounce, lag compensation, or writes to the other player's state.
+        push_mario_out_of_object(m, o, 5.0f);
+        return FALSE;
+    }
+
     // don't touch each other on level load
     if (gCurrentArea == NULL || gCurrentArea->localAreaTimer < 60) {
         return FALSE;
     }
 
-    if (!m || !o) { return FALSE; }
     if (!is_player_active(m)) { return FALSE; }
     if (gServerSettings.playerInteractions == PLAYER_INTERACTIONS_NONE) { return FALSE; }
     if (m->action & ACT_FLAG_INTANGIBLE) { return FALSE; }
@@ -1459,7 +1681,19 @@ u32 interact_player(struct MarioState* m, UNUSED u32 interactType, struct Object
             break;
         }
     }
+    if (m2 == NULL && o == emu_ghost_gameplay_object()) {
+        m2 = emu_ghost_gameplay_state();
+    }
     if (m2 == NULL) { return FALSE; }
+    bool gameplayGhost = emu_ghost_is_gameplay_state(m);
+    bool otherGameplayGhost = emu_ghost_is_gameplay_state(m2);
+    if (gameplayGhost != otherGameplayGhost) {
+        // Never run PVP collision resolution across the clone boundary. Move
+        // only the acting player out of the other participant; do not snapshot,
+        // damage, bounce, or otherwise modify the other player's state.
+        push_mario_out_of_object(m, o, 5.0f);
+        return FALSE;
+    }
     if (m2->action & ACT_FLAG_INTANGIBLE) { return FALSE; }
 
     // vanish cap players can't interact
@@ -1481,6 +1715,12 @@ u32 interact_player(struct MarioState* m, UNUSED u32 interactType, struct Object
 
 u32 interact_player_pvp(struct MarioState* attacker, struct MarioState* victim) {
     if (!attacker || !victim) { return false; }
+    // A Blinx take is isolated from the real player's gameplay state. Enemy
+    // and object damage still apply to the clone, but player-vs-player hits
+    // never cross that boundary in either direction.
+    if (emu_ghost_is_gameplay_state(attacker) != emu_ghost_is_gameplay_state(victim)) {
+        return FALSE;
+    }
     if (!is_player_active(attacker)) { return FALSE; }
     if (!is_player_active(victim)) { return FALSE; }
     if (gServerSettings.playerInteractions == PLAYER_INTERACTIONS_NONE) { return FALSE; }
@@ -1620,14 +1860,19 @@ u32 interact_igloo_barrier(struct MarioState *m, UNUSED u32 interactType, struct
 
 u32 interact_tornado(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
+    if (emu_ghost_is_gameplay_state(m)) {
+        push_mario_out_of_object(m, o, 2.0f);
+        return FALSE;
+    }
     struct Object *marioObj = m->marioObj;
+    bool gameplayGhost = emu_ghost_is_gameplay_state(m);
 
     if (m->action != ACT_TORNADO_TWIRLING && m->action != ACT_SQUISHED) {
         mario_stop_riding_and_holding(m);
         mario_set_forward_vel(m, 0.0f);
         update_mario_sound_and_camera(m);
 
-        o->oInteractStatus = INT_STATUS_INTERACTED;
+        if (!gameplayGhost) { o->oInteractStatus = INT_STATUS_INTERACTED; }
         m->interactObj = o;
         m->usedObj = o;
 
@@ -1645,11 +1890,16 @@ u32 interact_tornado(struct MarioState *m, UNUSED u32 interactType, struct Objec
 
 u32 interact_whirlpool(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
+    if (emu_ghost_is_gameplay_state(m)) {
+        push_mario_out_of_object(m, o, 2.0f);
+        return FALSE;
+    }
     struct Object *marioObj = m->marioObj;
+    bool gameplayGhost = emu_ghost_is_gameplay_state(m);
 
     if (m->action != ACT_CAUGHT_IN_WHIRLPOOL) {
         mario_stop_riding_and_holding(m);
-        o->oInteractStatus = INT_STATUS_INTERACTED;
+        if (!gameplayGhost) { o->oInteractStatus = INT_STATUS_INTERACTED; }
         m->interactObj = o;
         m->usedObj = o;
 
@@ -1668,11 +1918,16 @@ u32 interact_whirlpool(struct MarioState *m, UNUSED u32 interactType, struct Obj
 
 u32 interact_strong_wind(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
+    if (emu_ghost_is_gameplay_state(m)) {
+        push_mario_out_of_object(m, o, 2.0f);
+        return FALSE;
+    }
     UNUSED struct Object *marioObj = m->marioObj;
+    bool gameplayGhost = emu_ghost_is_gameplay_state(m);
 
     if (m->action != ACT_GETTING_BLOWN) {
         mario_stop_riding_and_holding(m);
-        o->oInteractStatus = INT_STATUS_INTERACTED;
+        if (!gameplayGhost) { o->oInteractStatus = INT_STATUS_INTERACTED; }
         m->interactObj = o;
         m->usedObj = o;
 
@@ -1697,12 +1952,12 @@ u32 interact_flame(struct MarioState *m, UNUSED u32 interactType, struct Object 
         && !(o->oInteractionSubtype & INT_SUBTYPE_DELAY_INVINCIBILITY)) {
         queue_rumble_data_mario(m, 5, 80);
 
-        o->oInteractStatus = INT_STATUS_INTERACTED;
+        if (!emu_ghost_is_gameplay_state(m)) { o->oInteractStatus = INT_STATUS_INTERACTED; }
         m->interactObj = o;
 
         if ((m->action & (ACT_FLAG_SWIMMING | ACT_FLAG_METAL_WATER))
             || m->waterLevel - m->pos[1] > 50.0f) {
-            play_sound(SOUND_GENERAL_FLAME_OUT, m->marioObj->header.gfx.cameraToObject);
+            play_mario_interaction_sound(m, SOUND_GENERAL_FLAME_OUT);
         } else {
             m->marioObj->oMarioBurnTimer = 0;
             update_mario_sound_and_camera(m);
@@ -1724,9 +1979,13 @@ u32 interact_snufit_bullet(struct MarioState *m, UNUSED u32 interactType, struct
     if (!gInteractionInvulnerable && !(m->flags & MARIO_VANISH_CAP)) {
         if (m->flags & MARIO_METAL_CAP) {
             o->oInteractStatus = INT_STATUS_INTERACTED | INT_STATUS_WAS_ATTACKED;
-            play_sound(SOUND_ACTION_UNKNOWN458, m->marioObj->header.gfx.cameraToObject);
+            if (emu_ghost_is_gameplay_state(m)) { o->oInteractStatus |= INT_STATUS_CLONE_ATTACK; }
+            obj_set_attack_source(o, m);
+            play_mario_interaction_sound(m, SOUND_ACTION_UNKNOWN458);
         } else {
-            o->oInteractStatus = INT_STATUS_INTERACTED | INT_STATUS_ATTACKED_MARIO;
+            if (!emu_ghost_is_gameplay_state(m)) {
+                o->oInteractStatus = INT_STATUS_INTERACTED | INT_STATUS_ATTACKED_MARIO;
+            }
             m->interactObj = o;
             take_damage_from_interact_object(m);
 
@@ -1749,6 +2008,10 @@ u32 interact_snufit_bullet(struct MarioState *m, UNUSED u32 interactType, struct
 u32 interact_clam_or_bubba(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
     if (o->oInteractionSubtype & INT_SUBTYPE_EATS_MARIO) {
+        if (emu_ghost_is_gameplay_state(m)) {
+            push_mario_out_of_object(m, o, 2.0f);
+            return FALSE;
+        }
         o->oInteractStatus = INT_STATUS_INTERACTED;
         m->interactObj = o;
         return set_mario_action(m, ACT_EATEN_BY_BUBBA, 0);
@@ -1774,15 +2037,18 @@ u32 interact_bully(struct MarioState *m, UNUSED u32 interactType, struct Object 
         interaction = determine_interaction(m, o);
     }
 
-    m->interactObj = o;
+    bool gameplayGhost = emu_ghost_is_gameplay_state(m);
 
     if (interaction & INT_ATTACK_NOT_FROM_BELOW) {
+        if (!gameplayGhost) { m->interactObj = o; }
         queue_rumble_data_mario(m, 5, 80);
         push_mario_out_of_object(m, o, 5.0f);
 
         m->forwardVel = -16.0f;
-        o->oMoveAngleYaw = m->faceAngle[1];
-        o->oForwardVel = 3392.0f / o->hitboxRadius;
+        if (!gameplayGhost) {
+            o->oMoveAngleYaw = m->faceAngle[1];
+            o->oForwardVel = 3392.0f / o->hitboxRadius;
+        }
 
         attack_object(m, o, interaction);
         bounce_back_from_attack(m, interaction);
@@ -1791,12 +2057,13 @@ u32 interact_bully(struct MarioState *m, UNUSED u32 interactType, struct Object 
 
     else if (!gInteractionInvulnerable && !(m->flags & MARIO_VANISH_CAP)
              && !(o->oInteractionSubtype & INT_SUBTYPE_DELAY_INVINCIBILITY)) {
-        o->oInteractStatus = INT_STATUS_INTERACTED;
+        if (!gameplayGhost) { o->oInteractStatus = INT_STATUS_INTERACTED; }
+        if (gameplayGhost) { m->interactObj = o; }
         m->invincTimer = 2;
 
         update_mario_sound_and_camera(m);
         play_character_sound(m, CHAR_SOUND_EEUH);
-        play_sound(SOUND_OBJ_BULLY_METAL, m->marioObj->header.gfx.cameraToObject);
+        play_mario_interaction_sound(m, SOUND_OBJ_BULLY_METAL);
 
         push_mario_out_of_object(m, o, 5.0f);
         drop_and_set_mario_action(m, bully_knock_back_mario(m), 0);
@@ -1814,7 +2081,9 @@ u32 interact_shock(struct MarioState *m, UNUSED u32 interactType, struct Object 
         && !(o->oInteractionSubtype & INT_SUBTYPE_DELAY_INVINCIBILITY)) {
         u32 actionArg = (m->action & (ACT_FLAG_AIR | ACT_FLAG_ON_POLE | ACT_FLAG_HANGING)) == 0;
 
-        o->oInteractStatus = INT_STATUS_INTERACTED | INT_STATUS_ATTACKED_MARIO;
+        if (!emu_ghost_is_gameplay_state(m)) {
+            o->oInteractStatus = INT_STATUS_INTERACTED | INT_STATUS_ATTACKED_MARIO;
+        }
         m->interactObj = o;
 
         take_damage_from_interact_object(m);
@@ -1846,7 +2115,31 @@ UNUSED static u32 interact_stub(UNUSED struct MarioState *m, UNUSED u32 interact
 
 u32 interact_mr_blizzard(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
-    if (take_damage_and_knock_back(m, o)) {
+
+    if (emu_ghost_is_gameplay_state(m)) {
+        u32 interaction = (m->flags & MARIO_METAL_CAP)
+            ? INT_FAST_ATTACK_OR_SHELL : determine_interaction(m, o);
+        if (interaction & INT_ANY_ATTACK) {
+            queue_rumble_data_mario(m, 5, 80);
+            attack_object(m, o, interaction);
+            bounce_back_from_attack(m, interaction);
+
+            if (interaction & INT_HIT_FROM_ABOVE) {
+                if (o->oInteractionSubtype & INT_SUBTYPE_TWIRL_BOUNCE) {
+                    bounce_off_object(m, o, 80.0f);
+                    reset_mario_pitch(m);
+#ifndef VERSION_JP
+                    play_character_sound(m, CHAR_SOUND_TWIRL_BOUNCE);
+#endif
+                    return drop_and_set_mario_action(m, ACT_TWIRLING, 0);
+                }
+                bounce_off_object(m, o, 30.0f);
+            }
+        } else if (take_damage_and_knock_back(m, o)) {
+            return TRUE;
+        }
+    } else if (take_damage_and_knock_back(m, o)) {
+        // Preserve the original real-player Mr. Blizzard interaction.
         return TRUE;
     }
 
@@ -1942,7 +2235,7 @@ u32 interact_spiny_walking(struct MarioState *m, UNUSED u32 interactType, struct
     u32 interaction = determine_interaction(m, o);
 
     if (interaction & INT_PUNCH) {
-        o->oInteractStatus = INT_STATUS_INTERACTED | INT_STATUS_WAS_ATTACKED | ATTACK_PUNCH;
+        attack_object(m, o, INT_PUNCH);
         bounce_back_from_attack(m, interaction);
     } else if (take_damage_and_knock_back(m, o)) {
         return TRUE;
@@ -1996,9 +2289,26 @@ u32 interact_breakable(struct MarioState *m, UNUSED u32 interactType, struct Obj
 
 u32 interact_koopa_shell(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
-    if (m->playerIndex != 0) { return FALSE; }
-
+    if (!mario_is_local_interaction(m)) { return FALSE; }
     if (o->oInteractStatus & INT_STATUS_INTERACTED) {
+        return FALSE;
+    }
+
+    if (emu_ghost_is_gameplay_state(m)) {
+        // Riding a shell is persistent ownership, but attacking one is an
+        // ordinary built-in combat interaction and remains available.
+        u32 interaction = (m->flags & MARIO_METAL_CAP)
+            ? INT_FAST_ATTACK_OR_SHELL : determine_interaction(m, o);
+        if (interaction & INT_ANY_ATTACK) {
+            queue_rumble_data_mario(m, 5, 80);
+            attack_object(m, o, interaction);
+            bounce_back_from_attack(m, interaction);
+            if (interaction & INT_HIT_FROM_ABOVE) {
+                bounce_off_object(m, o, 30.0f);
+            }
+        } else {
+            push_mario_out_of_object(m, o, 2.0f);
+        }
         return FALSE;
     }
 
@@ -2015,6 +2325,11 @@ u32 interact_koopa_shell(struct MarioState *m, UNUSED u32 interactType, struct O
             m->interactObj = o;
             m->usedObj = o;
             m->riddenObj = o;
+            o->heldByPlayerIndex = m->playerIndex;
+            if (mario_is_local_player(m) || emu_ghost_is_gameplay_state(m)) {
+                o->globalPlayerIndex = gNetworkPlayerLocal != NULL
+                    ? gNetworkPlayerLocal->globalIndex : 0;
+            }
 
             attack_object(m, o, interaction);
             update_mario_sound_and_camera(m);
@@ -2034,7 +2349,11 @@ u32 interact_koopa_shell(struct MarioState *m, UNUSED u32 interactType, struct O
 
 u32 check_object_grab_mario(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
-    if (m != &gMarioStates[0]) { return false; }
+    if (!mario_is_local_interaction(m)) { return false; }
+    if (emu_ghost_is_gameplay_state(m)) {
+        push_mario_out_of_object(m, o, 2.0f);
+        return FALSE;
+    }
 
     if ((!(m->action & (ACT_FLAG_AIR | ACT_FLAG_INVULNERABLE | ACT_FLAG_ATTACKING)) || !gInteractionInvulnerable)
         && (o->oInteractionSubtype & INT_SUBTYPE_GRABS_MARIO)) {
@@ -2060,6 +2379,11 @@ u32 check_object_grab_mario(struct MarioState *m, UNUSED u32 interactType, struc
 
 u32 interact_pole(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
+    if (!mario_is_local_interaction(m)) { return FALSE; }
+    if (emu_ghost_is_gameplay_state(m)) {
+        push_mario_out_of_object(m, o, 2.0f);
+        return FALSE;
+    }
     s32 actionId = m->action & ACT_ID_MASK;
     if (actionId >= 0x080 && actionId < 0x0A0) {
         if (!(m->prevAction & ACT_FLAG_ON_POLE) || m->usedObj != o) {
@@ -2109,9 +2433,13 @@ u32 interact_pole(struct MarioState *m, UNUSED u32 interactType, struct Object *
 
 u32 interact_hoot(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
+    if (emu_ghost_is_gameplay_state(m)) {
+        push_mario_out_of_object(m, o, 2.0f);
+        return FALSE;
+    }
     s32 actionId = m->action & ACT_ID_MASK;
 
-    if (m != &gMarioStates[0]) { return FALSE; }
+    if (!mario_is_local_interaction(m)) { return FALSE; }
 
     //! Can pause to advance the global timer without falling too far, allowing
     // you to regrab after letting go.
@@ -2121,7 +2449,7 @@ u32 interact_hoot(struct MarioState *m, UNUSED u32 interactType, struct Object *
         o->oInteractStatus = INT_STATUS_HOOT_GRABBED_BY_MARIO;
         m->interactObj = o;
         m->usedObj = o;
-        o->heldByPlayerIndex = 0;
+        o->heldByPlayerIndex = m->playerIndex;
 
         queue_rumble_data_mario(m, 5, 80);
         update_mario_sound_and_camera(m);
@@ -2133,8 +2461,13 @@ u32 interact_hoot(struct MarioState *m, UNUSED u32 interactType, struct Object *
 
 u32 interact_cap(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
-    // only allow for local
-    if (m != &gMarioStates[0]) { return FALSE; }
+    // only allow for the local player or the gameplay Blinx clone
+    if (!mario_is_local_interaction(m)) { return FALSE; }
+    bool gameplayGhost = emu_ghost_is_gameplay_state(m);
+    if (gameplayGhost && emu_ghost_pickup_consumed(o)) { return FALSE; }
+    // A cap blown off by the replay is private scenery. Do not let the real
+    // player collect that object and accidentally take ownership of it.
+    if (!gameplayGhost && emu_ghost_object_is_clone_marked(o)) { return FALSE; }
 
     u32 capFlag = get_mario_cap_flag(o);
     u16 capMusic = 0;
@@ -2147,7 +2480,12 @@ u32 interact_cap(struct MarioState *m, UNUSED u32 interactType, struct Object *o
 
     if (m->action != ACT_GETTING_BLOWN && capFlag != 0) {
         m->interactObj = o;
-        o->oInteractStatus = INT_STATUS_INTERACTED;
+        if (gameplayGhost) {
+            emu_ghost_mark_pickup_consumed(o);
+        } else {
+            o->oInteractStatus = INT_STATUS_INTERACTED;
+            emu_ghost_set_object_clone_marked(o, false);
+        }
 
         m->flags &= ~MARIO_CAP_ON_HEAD & ~MARIO_CAP_IN_HAND;
         m->flags |= capFlag;
@@ -2179,18 +2517,18 @@ u32 interact_cap(struct MarioState *m, UNUSED u32 interactType, struct Object *o
 
         if ((m->action & ACT_FLAG_IDLE) || m->action == ACT_WALKING) {
             m->flags |= MARIO_CAP_IN_HAND;
-            set_mario_action(m, ACT_PUTTING_ON_CAP, 0);
+            set_mario_action(m, gameplayGhost ? ACT_IDLE : ACT_PUTTING_ON_CAP, 0);
         } else {
             m->flags |= MARIO_CAP_ON_HEAD;
         }
 
-        play_sound(SOUND_MENU_STAR_SOUND, m->marioObj->header.gfx.cameraToObject);
-        play_character_sound(m, CHAR_SOUND_HERE_WE_GO);
-
-        if (capMusic != 0) {
-            play_cap_music(capMusic);
+        if (!gameplayGhost) {
+            play_mario_interaction_sound(m, SOUND_MENU_STAR_SOUND);
+            play_character_sound(m, CHAR_SOUND_HERE_WE_GO);
         }
-        network_send_collect_item(o);
+
+        if (mario_is_local_player(m) && capMusic != 0) { play_cap_music(capMusic); }
+        if (!gameplayGhost) { network_send_collect_item(o); }
         return TRUE;
     }
 
@@ -2201,7 +2539,12 @@ u32 interact_grabbable(struct MarioState *m, u32 interactType, struct Object *o)
     if (!m || !o) { return FALSE; }
     const BehaviorScript *script = virtual_to_segmented(0x13, o->behavior);
 
-    if (m->playerIndex != 0) { return FALSE; }
+    if (!mario_is_local_interaction(m)) { return FALSE; }
+    if (emu_ghost_is_gameplay_state(m)
+            && !(o->oInteractionSubtype & INT_SUBTYPE_KICKABLE)) {
+        push_mario_out_of_object(m, o, 2.0f);
+        return FALSE;
+    }
 
     if (o->oInteractionSubtype & INT_SUBTYPE_KICKABLE) {
         u32 interaction = determine_interaction(m, o);
@@ -2214,7 +2557,7 @@ u32 interact_grabbable(struct MarioState *m, u32 interactType, struct Object *o)
 
     if ((o->oInteractionSubtype & INT_SUBTYPE_GRABS_MARIO)) {
         if (check_object_grab_mario(m, interactType, o)) {
-            if (o->oSyncID != 0) { network_send_object(o); }
+            if (mario_is_local_player(m) && o->oSyncID != 0) { network_send_object(o); }
             return TRUE;
         }
     }
@@ -2223,7 +2566,7 @@ u32 interact_grabbable(struct MarioState *m, u32 interactType, struct Object *o)
         if (!(o->oInteractionSubtype & INT_SUBTYPE_NOT_GRABBABLE)) {
             m->interactObj = o;
             m->input |= INPUT_INTERACT_OBJ_GRABBABLE;
-            if (o->oSyncID != 0) { network_send_object(o); }
+            if (mario_is_local_player(m) && o->oSyncID != 0) { network_send_object(o); }
             return TRUE;
         }
     }
@@ -2312,6 +2655,11 @@ u32 check_npc_talk(struct MarioState *m, struct Object *o) {
 
 u32 interact_text(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
+    if (emu_ghost_is_gameplay_state(m)) {
+        // Signs and NPC dialog are real-player presentation.
+        push_mario_out_of_object(m, o, 2.0f);
+        return FALSE;
+    }
     u32 interact = FALSE;
 
     if (o->oInteractionSubtype & INT_SUBTYPE_SIGN) {
@@ -2342,11 +2690,11 @@ void check_kick_or_punch_wall(struct MarioState *m) {
                 }
 
                 mario_set_forward_vel(m, -48.0f);
-                play_sound(SOUND_ACTION_HIT_2, m->marioObj->header.gfx.cameraToObject);
+                play_mario_interaction_sound(m, SOUND_ACTION_HIT_2);
                 set_mario_particle_flags(m, PARTICLE_TRIANGLE, FALSE);
             } else if (m->action & ACT_FLAG_AIR) {
                 mario_set_forward_vel(m, -16.0f);
-                play_sound(SOUND_ACTION_HIT_2, m->marioObj->header.gfx.cameraToObject);
+                play_mario_interaction_sound(m, SOUND_ACTION_HIT_2);
                 set_mario_particle_flags(m, PARTICLE_TRIANGLE, FALSE);
             }
         }
@@ -2356,6 +2704,10 @@ void check_kick_or_punch_wall(struct MarioState *m) {
 // Intended for interactions triggered by mods
 u32 process_interaction(struct MarioState *m, u32 interactType, struct Object *o, u32 (*interact_function)(struct MarioState *, u32 interactType, struct Object *)) {
     if (!m || !o) { return FALSE; }
+    // Arbitrary mod handlers can perform saves, spawns, or network writes.
+    // Keep that entry point real-player-only; built-in clone interactions use
+    // the explicitly audited private dispatcher instead.
+    if (emu_ghost_is_gameplay_state(m)) { return FALSE; }
     bool allowInteract = true;
     smlua_call_event_hooks(HOOK_ALLOW_INTERACT, m, o, interactType, &allowInteract);
     if (allowInteract) {
@@ -2369,6 +2721,80 @@ u32 process_interaction(struct MarioState *m, u32 interactType, struct Object *o
     return FALSE;
 }
 
+// Walk the actual contact list for the gameplay clone. The legacy bit mask can
+// represent only one object of a given type, while a replay can touch several
+// objects in the same frame. Clone contacts use only the audited built-in
+// handlers; arbitrary mod interaction hooks remain real-player-only.
+static void mario_process_clone_contacts(struct MarioState *m) {
+    struct Object *player = m->marioObj;
+    if (player == NULL) { return; }
+
+    u32 knownTypes = 0;
+    for (s32 i = 0; i < ARRAY_COUNT(sInteractionHandlers); i++) {
+        knownTypes |= sInteractionHandlers[i].interactType;
+    }
+
+    s32 count = object_collision_contact_count(player);
+    for (s32 slot = 0; slot < count; slot++) {
+        struct Object *object = object_collision_contact_at(player, slot);
+        if (object == NULL || object == player) { continue; }
+        if ((object->activeFlags & ACTIVE_FLAG_ACTIVE) == 0 || object->oIntangibleTimer != 0
+                || (object->oInteractStatus & INT_STATUS_INTERACTED)) {
+            continue;
+        }
+
+        // A previous contact may have hurt the clone. Refresh the same
+        // invulnerability snapshot used by the ordinary interaction loop.
+        gInteractionInvulnerable = (m->action & ACT_FLAG_INVULNERABLE) || m->invincTimer != 0;
+
+        for (s32 i = 0; i < ARRAY_COUNT(sInteractionHandlers); i++) {
+            u32 interactType = sInteractionHandlers[i].interactType;
+            if (!(object->oInteractType & interactType)) { continue; }
+
+            m->collidedObjInteractTypes &= ~interactType;
+            u32 handled = sInteractionHandlers[i].handler(m, interactType, object);
+            if (handled) {
+                // Match the ordinary dispatcher's single-response rule. The
+                // next contact is reconsidered on the next collision pass.
+                return;
+            }
+        }
+
+        // Objects without a built-in interaction type are still physical
+        // contacts. Their behaviors may service them during the object update;
+        // otherwise separate only the clone, never the shared object.
+        if ((object->oInteractType & knownTypes) == 0) {
+            push_mario_out_of_object(m, object, 5.0f);
+        }
+    }
+
+    // A normal action loop turns this request into a grab. The replay has no
+    // second live action loop, so perform that small transition explicitly.
+    if (mario_check_object_grab(m)) {
+        mario_grab_used_object(m);
+    }
+}
+
+void mario_process_ghost_interactions(struct MarioState *m) {
+    if (!m || !emu_ghost_is_gameplay_state(m) || m->marioObj == NULL) { return; }
+
+    struct Object *savedMarioObject = gMarioObject;
+    struct MarioState *savedMarioState = gMarioState;
+    s16 savedInteractionInvulnerable = gInteractionInvulnerable;
+    u8 savedDelayInvincTimer = sDelayInvincTimer;
+
+    // Legacy handlers use these globals for the acting player. Scope them to
+    // the clone only for this call; do not overwrite the real player's state.
+    gMarioObject = m->marioObj;
+    gMarioState = m;
+    mario_process_interactions(m);
+
+    gMarioObject = savedMarioObject;
+    gMarioState = savedMarioState;
+    gInteractionInvulnerable = savedInteractionInvulnerable;
+    sDelayInvincTimer = savedDelayInvincTimer;
+}
+
 void mario_process_interactions(struct MarioState *m) {
     if (!m) { return; }
     sDelayInvincTimer = FALSE;
@@ -2378,30 +2804,33 @@ void mario_process_interactions(struct MarioState *m) {
         m->skipWarpInteractionsTimer--;
     }
 
-    if (!(m->action & ACT_FLAG_INTANGIBLE) && m->collidedObjInteractTypes != 0 && is_player_active(m)) {
-        s32 i;
-        for (i = 0; i < 32; i++) {
-            u32 interactType = sInteractionHandlers[i].interactType;
-            if (m->collidedObjInteractTypes & interactType) {
-                struct Object *object = mario_get_collided_object(m, interactType);
-                bool allowRemoteInteractions = object && object->allowRemoteInteractions;
+    if (!(m->action & ACT_FLAG_INTANGIBLE) && is_player_active(m)) {
+        if (emu_ghost_is_gameplay_state(m)) {
+            mario_process_clone_contacts(m);
+        } else if (m->collidedObjInteractTypes != 0) {
+            s32 i;
+            for (i = 0; i < 32; i++) {
+                u32 interactType = sInteractionHandlers[i].interactType;
+                if (m->collidedObjInteractTypes & interactType) {
+                    struct Object *object = mario_get_collided_object(m, interactType);
+                    bool allowRemoteInteractions = object && object->allowRemoteInteractions;
 
-                if (m->playerIndex != 0 && interactType != (u32)INTERACT_PLAYER && interactType != (u32)INTERACT_POLE && !allowRemoteInteractions) {
-                    // skip interactions for remote
-                    continue;
-                }
+                    if (!mario_is_local_interaction(m) && interactType != (u32)INTERACT_PLAYER && interactType != (u32)INTERACT_POLE && !allowRemoteInteractions) {
+                        // skip interactions for remote
+                        continue;
+                    }
 
-                m->collidedObjInteractTypes &= ~interactType;
+                    m->collidedObjInteractTypes &= ~interactType;
 
-                if (object && !(object->oInteractStatus & INT_STATUS_INTERACTED)) {
-                    bool allowInteract = true;
-                    smlua_call_event_hooks(HOOK_ALLOW_INTERACT, m, object, interactType, &allowInteract);
-                    if (allowInteract) {
-                        if (sInteractionHandlers[i].handler(m, interactType, object)) {
-                            smlua_call_event_hooks(HOOK_ON_INTERACT, m, object, interactType, true);
-                            break;
-                        } else {
-                            smlua_call_event_hooks(HOOK_ON_INTERACT, m, object, interactType, false);
+                    if (object && (object->activeFlags & ACTIVE_FLAG_ACTIVE) != 0
+                            && !(object->oInteractStatus & INT_STATUS_INTERACTED)) {
+                        if (mario_is_local_player(m)) { emu_ghost_set_object_clone_marked(object, false); }
+                        bool allowInteract = true;
+                        smlua_call_event_hooks(HOOK_ALLOW_INTERACT, m, object, interactType, &allowInteract);
+                        if (allowInteract) {
+                            u32 handled = sInteractionHandlers[i].handler(m, interactType, object);
+                            smlua_call_event_hooks(HOOK_ON_INTERACT, m, object, interactType, handled != 0);
+                            if (handled) { break; }
                         }
                     }
                 }
@@ -2409,28 +2838,35 @@ void mario_process_interactions(struct MarioState *m) {
         }
     }
 
-    if (!(m->action & ACT_FLAG_INTANGIBLE) && is_player_active(m)) {
+    // The clone has no NetworkPlayer identity. Keep PvP on real network
+    // participants; clone/player contact is separated by interact_player().
+    if (!(m->action & ACT_FLAG_INTANGIBLE) && is_player_active(m)
+            && !emu_ghost_is_gameplay_state(m)) {
         for (s32 i = 0; i < MAX_PLAYERS; i++) {
             struct NetworkPlayer* np2 = &gNetworkPlayers[i];
             if (!np2->connected) { continue; }
-            if (&gMarioStates[i] == m) { continue; }
+            if (&gMarioStates[i] == m || &gMarioStates[i] == emu_ghost_gameplay_state()) { continue; }
             interact_player_pvp(m, &gMarioStates[i]);
         }
     }
 
     if (m->invincTimer > 0 && !sDelayInvincTimer) {
         m->invincTimer -= 1;
+    } else if (m->invincTimer == -1) {
+        // Blinx recording invulnerability stays armed until recording stops.
     }
 
-    smlua_call_event_hooks(HOOK_ON_INTERACTIONS, m);
+    if (!emu_ghost_is_gameplay_state(m)) {
+        smlua_call_event_hooks(HOOK_ON_INTERACTIONS, m);
+    }
 
     //! If the kick/punch flags are set and an object collision changes Mario's
     // action, he will get the kick/punch wall speed anyway.
     check_kick_or_punch_wall(m);
     m->flags &= ~MARIO_PUNCHING & ~MARIO_KICKING & ~MARIO_TRIPPING;
 
-    // limit to only local mario
-    if (m == &gMarioStates[0]) {
+    // Door text and warp presentation belong to the real local player.
+    if (mario_is_local_player(m)) {
         if (!(m->marioObj->collidedObjInteractTypes & (INTERACT_WARP_DOOR | INTERACT_DOOR))) {
             sDisplayingDoorText = FALSE;
         }
@@ -2441,7 +2877,7 @@ void mario_process_interactions(struct MarioState *m) {
 }
 
 void check_death_barrier(struct MarioState *m) {
-    if (!m || m->playerIndex != 0) { return; }
+    if (!m || !mario_is_local_player(m)) { return; }
 
     if (m->pos[1] < m->floorHeight + 2048.0f) {
         bool allowDeath = true;

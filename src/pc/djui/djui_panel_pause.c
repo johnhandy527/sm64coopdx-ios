@@ -9,6 +9,7 @@
 #include "djui_panel_menu.h"
 #include "djui_panel_confirm.h"
 #include "djui_panel_mod_menu.h"
+#include "djui_panel_mod_manager.h"
 #include "djui_panel_time_control.h"
 #include "pc/pc_main.h"
 #include "pc/save_file_perfect.h"
@@ -101,6 +102,8 @@ void djui_panel_pause_create(struct DjuiBase* caller) {
         } else {
             djui_button_create(body, DLANG(PAUSE, SERVER_SETTINGS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_client_server_settings_create);
         }
+
+        djui_button_create(body, DLANG(MOD_MANAGER, TITLE), DJUI_BUTTON_STYLE_NORMAL, djui_panel_mod_manager_create);
 
         struct Mod* addedMods[MAX_HOOKED_MOD_MENU_ELEMENTS] = { 0 };
         int modCount = 0;

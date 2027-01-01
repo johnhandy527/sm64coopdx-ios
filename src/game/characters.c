@@ -11,6 +11,7 @@
 #include "pc/configfile.h"
 #include "audio/external.h"
 #include "engine/graph_node.h"
+#include "pc/emulator/emu_ghost.h"
 #include "pc/lua/smlua.h"
 
 extern Gfx mario_cap_seg3_dl_03022F48[];
@@ -437,6 +438,9 @@ static s32 get_character_sound(struct MarioState* m, enum CharacterSound charact
 }
 
 static void play_character_sound_internal(struct MarioState *m, enum CharacterSound characterSound, u32 offset, u32 flags) {
+    // The replay owns no audio output. In particular, do not play the live
+    // player's character voice while an enemy or hazard hits the clone.
+    if (emu_ghost_is_gameplay_state(m)) { return; }
     if (m != NULL && (m->flags & flags) == 0) {
         s32 sound = get_character_sound(m, characterSound);
         if (sound != 0) {

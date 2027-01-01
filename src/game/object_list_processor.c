@@ -26,6 +26,7 @@
 #include "pc/network/network.h"
 #include "pc/lua/smlua.h"
 #include "pc/djui/djui_hud_utils.h"
+#include "pc/emulator/emu_ghost.h"
 
 /**
  * Flags controlling what debug info is displayed.
@@ -247,6 +248,13 @@ void bhv_mario_update(void) {
     // this may cause unintended side effects
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
         if (gMarioStates[i].marioObj == NULL) { continue; }
+        if (emu_ghost_state_is_clone(&gMarioStates[i])) {
+            // The clone's behavior parameter identifies its selected local
+            // slot. Do not copy a network global index into its metadata.
+            gMarioStates[i].marioObj->oBehParams = i + 1;
+            gMarioStates[i].marioObj->globalPlayerIndex = 0xFF;
+            continue;
+        }
         gMarioStates[i].marioObj->oBehParams = i + 1;
         gMarioStates[i].marioObj->globalPlayerIndex = gNetworkPlayers[i].globalIndex;
     }
@@ -576,6 +584,10 @@ void spawn_objects_from_info(UNUSED s32 unused, struct SpawnInfo *spawnInfo) {
  */
 void clear_objects(void) {
     s32 i;
+    // clear_objects rebuilds the pool and player roots directly; it does not
+    // call unload_object for every ghost. Drop both instances before that.
+    emu_ghost_hide();
+    emu_dev_ghost_hide();
     sync_objects_clear();
     gTHIWaterDrained = 0;
     gTimeStopState = 0;
@@ -718,6 +730,15 @@ void update_objects(UNUSED s32 unused) {
     // Unload any objects that have been deactivated
     cycleCounts[5] = get_clock_difference(cycleCounts[0]);
     unload_deactivated_objects();
+
+    // The real player updates during bhv_mario_update above. Process the
+    // gameplay clone only after all shared objects and deactivated-object
+    // cleanup have run, giving the real player first ownership of each contact
+    // and preventing clone-written statuses from driving another behavior in
+    // this same world update.
+    if (emu_ghost_has_gameplay_clone()) {
+        emu_ghost_process_interactions();
+    }
 
     // Check if Mario is on a platform object and save this object
     cycleCounts[6] = get_clock_difference(cycleCounts[0]);

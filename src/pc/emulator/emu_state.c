@@ -12,6 +12,7 @@
 #include "game/level_update.h"
 #include "game/mario_misc.h"
 #include "game/object_list_processor.h"
+#include "game/obj_behaviors_2.h"
 #include "game/rendering_graph_node.h"
 #include "engine/behavior_script.h"
 #include "engine/geo_layout.h"
@@ -20,6 +21,7 @@
 #include "pc/fs/fs.h"
 #include "pc/platform.h"
 #include "pc/emulator/emu_state.h"
+#include "pc/emulator/emu_ghost.h"
 
 struct EmuStateHeader {
     u32 magic;
@@ -45,9 +47,9 @@ struct EmuStateMisc {
     u16 rngSeed;
     u16 areaUpdateCounter;
     s16 ttcSpeedSetting;
-    s16 unused0;
+    u16 ghostPlaybackFlags; // bit 0: playing, bit 1: green gameplay clone
     u32 globalTimer;
-    u32 unused1;
+    u32 ghostPlaybackFrame; // next local-ghost frame to apply
 };
 
 // The object list sentinels, the free list head and the render graph's object
@@ -186,12 +188,19 @@ static void emu_state_write(u8 *blob) {
     memcpy(roots.marioObjects, gMarioObjects, sizeof(roots.marioObjects));
     emu_copy_out(&cursor, &roots, sizeof(roots));
 
+    bool ghostPlaying = false;
+    bool ghostGreen = false;
+    u32 ghostFrame = 0;
+    emu_ghost_get_playback_state(&ghostPlaying, &ghostGreen, &ghostFrame);
+
     struct EmuStateMisc misc;
     memset(&misc, 0, sizeof(misc));
     misc.rngSeed           = random_get_seed();
     misc.areaUpdateCounter = gAreaUpdateCounter;
     misc.ttcSpeedSetting   = gTTCSpeedSetting;
+    misc.ghostPlaybackFlags = (ghostPlaying ? 0x01 : 0) | (ghostGreen ? 0x02 : 0);
     misc.globalTimer       = gGlobalTimer;
+    misc.ghostPlaybackFrame = ghostFrame;
     emu_copy_out(&cursor, &misc, sizeof(misc));
 
     header->checksum = emu_state_checksum(blob + sizeof(*header), total - sizeof(*header));
@@ -270,6 +279,9 @@ static enum EmuStateResult emu_state_restore(const u8 *blob, u32 size, bool veri
 
     struct EmuStateMisc misc;
     emu_copy_in(&cursor, &misc, sizeof(misc));
+    emu_ghost_restore_playback_state((misc.ghostPlaybackFlags & 0x01) != 0,
+                                     (misc.ghostPlaybackFlags & 0x02) != 0,
+                                     misc.ghostPlaybackFrame);
 
     // commit objects together with every list root that points into them
     memcpy(gObjectPool, sObjectScratch, sizeof(sObjectScratch));
@@ -292,6 +304,8 @@ static enum EmuStateResult emu_state_restore(const u8 *blob, u32 size, bool veri
     // slide every object in from its old position.
     geo_clear_interp_data();
     skip_camera_interpolation();
+    emu_ghost_on_state_restored();
+    obj_clear_attack_sources();
 
     return EMU_STATE_OK;
 }

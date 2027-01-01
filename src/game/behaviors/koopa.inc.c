@@ -339,6 +339,10 @@ static void koopa_shelled_act_lying(void) {
  * Lose shell and enter lying action.
  */
 void shelled_koopa_attack_handler(s32 attackType) {
+    // Combat and death are shared. Only creation of the persistent shell and
+    // its spawn packet requires a real local attacker.
+    struct MarioState *attacker = obj_get_attack_source(o);
+    bool cloneAttack = obj_attack_source_is_clone(o);
     if (o->header.gfx.scale[0] > 0.8f) {
         cur_obj_play_sound_2(SOUND_OBJ_KOOPA_DAMAGE);
 
@@ -348,7 +352,9 @@ void shelled_koopa_attack_handler(s32 attackType) {
 
         // If attacked from the side, get knocked away from mario
         if (attackType != ATTACK_FROM_ABOVE && attackType != ATTACK_GROUND_POUND_OR_TWIRL) {
-            struct Object* player = nearest_player_to_object(o);
+            // Use the recorded attacker when available; network-received
+            // attacks fall back to a real player rather than a nearby replay.
+            struct Object* player = attacker != NULL ? attacker->marioObj : nearest_real_player_to_object(o);
             if (player) {
                 s32 angleToPlayer = obj_angle_to_object(o, player);
                 o->oMoveAngleYaw = angleToPlayer;
@@ -357,8 +363,7 @@ void shelled_koopa_attack_handler(s32 attackType) {
 
         cur_obj_set_model(smlua_model_util_load(E_MODEL_KOOPA_WITHOUT_SHELL));
 
-        struct MarioState* marioState = nearest_mario_state_to_object(o);
-        if (marioState && marioState->playerIndex == 0) {
+        if (!cloneAttack && mario_is_local_player(attacker)) {
             struct Object* shell = spawn_object(o, MODEL_KOOPA_SHELL, bhvKoopaShell);
             if (shell != NULL) {
                 sync_object_set_id(shell);
@@ -937,6 +942,9 @@ void bhv_koopa_update(void) {
     if (o->oKoopaMovementType >= KOOPA_BP_KOOPA_THE_QUICK_BASE) {
         koopa_the_quick_update();
     } else if (obj_update_standard_actions(o->oKoopaAgility * 1.5f)) {
+        // Keep the original partial-update ordering: knockback and squish do
+        // not run normal movement, and the next active update refreshes the
+        // clone-aware nearest-player target.
         struct Object* player = nearest_player_to_object(o);
         s32 distanceToPlayer = player ? dist_between_objects(o, player) : 10000;
         s32 angleToPlayer = player ? obj_angle_to_object(o, player) : 0;

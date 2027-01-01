@@ -34,6 +34,7 @@
 #include "pc/pc_main.h"
 #include "pc/configfile.h"
 #include "pc/network/network.h"
+#include "pc/emulator/emu_ghost.h"
 #include "pc/lua/smlua.h"
 #include "pc/lua/smlua_hooks.h"
 
@@ -396,7 +397,7 @@ s32 mario_ready_to_speak(struct MarioState* m) {
 Checks if the dialog from a specified `object` should start or continue for this particular Mario. Ensures Mario is visible to enemies (i.e., not in certain invulnerable states) and, for remote players, validates the correct dialog object
 |descriptionEnd| */
 u8 should_start_or_continue_dialog(struct MarioState* m, struct Object* object) {
-    if (!m) { return FALSE; }
+    if (!m || emu_ghost_is_gameplay_state(m)) { return FALSE; }
     if (!m->visibleToObjects) { return FALSE; }
     if (m->playerIndex == 0) { return TRUE; }
     return (gContinueDialogFunctionObject == object);
@@ -409,7 +410,9 @@ u8 should_start_or_continue_dialog(struct MarioState* m, struct Object* object) 
 // 1 = starting dialog
 // 2 = speaking
 s32 set_mario_npc_dialog(struct MarioState* m, s32 actionArg, u8 (*inContinueDialogFunction)(void)) {
-    if (!m) { return 0; }
+    // Dialog is a real-player cutscene/ownership path. The clone can collide
+    // with an NPC without opening its text or changing the live player's dialog.
+    if (!m || emu_ghost_is_gameplay_state(m)) { return 0; }
 
     s32 dialogState = 0;
 

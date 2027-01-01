@@ -14,6 +14,7 @@
 #include "pc/fs/fs.h"
 #include "pc/emulator/emu_ghost.h"
 #include "pc/emulator/emu_dev_ghosts.h"
+#include "pc/emulator/emu_dev_race.h"
 #include "pc/emulator/emu_time.h"
 #include "pc/emulator/emu_timetrial.h"
 
@@ -195,6 +196,14 @@ bool emu_time_trial_start(void) {
         tt_popup(DLANG(TIME, TT_NO_LEVEL));
         return false;
     }
+    if (emu_ghost_is_blinx_recording()) {
+        tt_popup(DLANG(TIME, RECORD_ACTIVE));
+        return false;
+    }
+
+    // Both modes use the single developer-ghost slot. Time trial takes it over
+    // without disturbing the local recording or any stored best times.
+    if (emu_dev_race_is_active()) { emu_dev_race_stop(); }
 
     sState = EMU_TT_ARMED;
     sRunFrames = 0;

@@ -346,6 +346,9 @@ static u8 geo_get_processing_object_index(void) {
         return index;
     }
     if (gCurGraphNodeProcessingObject == NULL) { return 0; }
+    if (emu_ghost_is_gameplay_object(gCurGraphNodeProcessingObject)) {
+        return emu_ghost_gameplay_player_index();
+    }
 
     struct NetworkPlayer* np = network_player_from_global_index(gCurGraphNodeProcessingObject->globalPlayerIndex);
     index = (np == NULL) ? 0 : np->localIndex;
@@ -396,6 +399,10 @@ struct Object *geo_get_mario_object(void) {
     s8 mirrorIndex = geo_get_processing_mirror_mario_index(obj);
     if (mirrorIndex != -1) {
         return gMarioObjects[mirrorIndex];
+    }
+
+    if (emu_ghost_is_gameplay_object(obj)) {
+        return obj;
     }
 
     if (obj->behavior == bhvMario) {
@@ -811,8 +818,7 @@ Gfx* geo_mirror_mario_backface_culling(s32 callContext, struct GraphNode* node, 
 
 static struct PlayerColor geo_mario_get_player_color(const struct PlayerPalette *palette) {
     struct PlayerColor color = { 0 };
-    u8 index = geo_get_processing_object_index();
-    struct MarioBodyState* bodyState = &gBodyStates[index];
+    struct MarioBodyState* bodyState = geo_get_body_state();
     for (s32 part = 0; part != PLAYER_PART_MAX; ++part) {
         color.parts[part] = (Lights1) gdSPDefLights1(
             // Shadow
@@ -836,7 +842,7 @@ void get_player_color(u8 index, u8 part, f32 *out) {
     out[2] = palette->parts[part][2] / 255.0f;
 }
 
-static Gfx *geo_mario_create_player_colors_dl(s32 index, Gfx *capEnemyGfx, Gfx *capEnemyDecalGfx) {
+static Gfx *geo_mario_create_player_colors_dl(const struct PlayerColor *color, Gfx *capEnemyGfx, Gfx *capEnemyDecalGfx) {
     s32 size = ((PLAYER_PART_MAX * 2) + 1) + (capEnemyGfx != NULL) + (capEnemyDecalGfx != NULL);
     Gfx *gfx = alloc_display_list(size * sizeof(Gfx));
     if (gfx) {
@@ -844,7 +850,7 @@ static Gfx *geo_mario_create_player_colors_dl(s32 index, Gfx *capEnemyGfx, Gfx *
         for (s32 part = 0; part != PLAYER_PART_MAX; ++part) {
             Lights1 *light = alloc_display_list(sizeof(Lights1));
             if (!light) { return NULL; }
-            *light = gNetworkPlayerColors[index].parts[part];
+            *light = color->parts[part];
             gSPLight(gfxp++, &light->l, (2 * (part + 1)) + 1);
             gSPLight(gfxp++, &light->a, (2 * (part + 1)) + 2);
         }
@@ -863,10 +869,14 @@ Gfx* geo_mario_set_player_colors(s32 callContext, struct GraphNode* node, UNUSED
     Gfx* gfx = NULL;
     u8 index = geo_get_processing_object_index();
 
-    struct PlayerColor color = geo_mario_get_player_color(&gNetworkPlayers[index].overridePalette);
-    gNetworkPlayerColors[index] = color;
+    const struct PlayerPalette *ghostPalette = emu_ghost_player_palette_for(gCurGraphNodeProcessingObject);
+    const struct PlayerPalette *palette = (ghostPalette != NULL)
+        ? ghostPalette : &gNetworkPlayers[index].overridePalette;
+    struct PlayerColor color = geo_mario_get_player_color(palette);
+    // Do not let a developer ghost overwrite the shared player color cache.
+    if (ghostPalette == NULL) { gNetworkPlayerColors[index] = color; }
 
-    struct MarioBodyState* bodyState = &gBodyStates[index];
+    struct MarioBodyState* bodyState = geo_get_body_state();
 
     // update mirrorMario only if it's a valid Mario
     if (geo_get_mario_object() != NULL) {
@@ -874,7 +884,7 @@ Gfx* geo_mario_set_player_colors(s32 callContext, struct GraphNode* node, UNUSED
     }
 
     if (callContext == GEO_CONTEXT_RENDER) {
-        gfx = geo_mario_create_player_colors_dl(index, NULL, NULL);
+        gfx = geo_mario_create_player_colors_dl(&color, NULL, NULL);
         u32 layer = LAYER_OPAQUE;
         if (asGenerated->parameter == 0) {
             // put on transparent layer if vanish effect, opaque otherwise
@@ -895,14 +905,17 @@ Gfx* geo_mario_cap_display_list(s32 callContext, struct GraphNode* node, UNUSED 
     if (callContext != GEO_CONTEXT_RENDER) { return NULL; }
     u8 localIndex = geo_get_processing_object_index();
 
-    struct PlayerColor color = geo_mario_get_player_color(&gNetworkPlayers[localIndex].overridePalette);
-    gNetworkPlayerColors[localIndex] = color;
+    const struct PlayerPalette *ghostPalette = emu_ghost_player_palette_for(gCurGraphNodeProcessingObject);
+    const struct PlayerPalette *palette = (ghostPalette != NULL)
+        ? ghostPalette : &gNetworkPlayers[localIndex].overridePalette;
+    struct PlayerColor color = geo_mario_get_player_color(palette);
+    if (ghostPalette == NULL) { gNetworkPlayerColors[localIndex] = color; }
 
     u8 charIndex = gNetworkPlayers[localIndex].overrideModelIndex;
     if (charIndex >= CT_MAX) { charIndex = 0; }
     struct Character* character = &gCharacters[charIndex];
 
-    Gfx *gfx = geo_mario_create_player_colors_dl(localIndex, character->capEnemyGfx, character->capEnemyDecalGfx);
+    Gfx *gfx = geo_mario_create_player_colors_dl(&color, character->capEnemyGfx, character->capEnemyDecalGfx);
     struct GraphNodeGenerated* asGenerated = (struct GraphNodeGenerated*)node;
     asGenerated->fnNode.node.flags = (asGenerated->fnNode.node.flags & 0xFF) | (character->capEnemyLayer << 8);
     return gfx;

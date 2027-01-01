@@ -16,7 +16,8 @@ void koopa_shell_spawn_water_drop(void) {
     UNUSED s32 unused;
     struct Object *drop;
     spawn_object(o, MODEL_WAVE_TRAIL, bhvObjectWaveTrail);
-    if (o->heldByPlayerIndex < MAX_PLAYERS) {
+    if (o->heldByPlayerIndex < MAX_PLAYERS
+            && gMarioStates[o->heldByPlayerIndex].riddenObj == o) {
         if (gMarioStates[o->heldByPlayerIndex].forwardVel > 10.0f) {
             drop = spawn_object_with_scale(o, MODEL_WHITE_PARTICLE_SMALL, bhvWaterDroplet, 1.5f);
             if (drop != NULL) {
@@ -64,16 +65,26 @@ void bhv_koopa_shell_loop(void) {
     struct Surface *sp34;
     obj_set_hitbox(o, &sKoopaShellHitbox);
     cur_obj_scale(1.0f);
-    struct MarioState* marioState = nearest_mario_state_to_object(o);
-    struct Object* player = NULL;
+    struct Object *player = NULL;
     switch (o->oAction) {
         case 0:
             cur_obj_update_floor_and_walls();
             cur_obj_if_hit_wall_bounce_away();
             if (o->oInteractStatus & INT_STATUS_INTERACTED) {
-                o->oAction++;
-                if (marioState) {
-                    o->heldByPlayerIndex = marioState->playerIndex;
+                // The interaction handler records riddenObj before this
+                // behavior runs. Do not infer ownership from proximity or from
+                // a slot which a network player may have reused.
+                struct MarioState *rider = NULL;
+                for (s32 i = 0; i < MAX_PLAYERS; i++) {
+                    if (gMarioStates[i].riddenObj == o && gMarioStates[i].marioObj != NULL) {
+                        rider = &gMarioStates[i];
+                        break;
+                    }
+                }
+                if (rider != NULL) {
+                    o->oAction = 1;
+                    o->heldByPlayerIndex = rider->playerIndex;
+                    o->globalPlayerIndex = mario_network_global_index(rider);
                 }
             }
             o->oFaceAngleYaw += 0x1000;
@@ -81,10 +92,12 @@ void bhv_koopa_shell_loop(void) {
             koopa_shell_spawn_sparkles(10.0f);
             break;
         case 1:
-            if (o->heldByPlayerIndex < MAX_PLAYERS) {
+            if (o->heldByPlayerIndex < MAX_PLAYERS
+                    && gMarioStates[o->heldByPlayerIndex].riddenObj == o) {
                 player = gMarioStates[o->heldByPlayerIndex].marioObj;
-                if (player) {
+                if (player != NULL) {
                     obj_copy_pos(o, player);
+                    o->oFaceAngleYaw = player->oMoveAngleYaw;
                 }
                 sp34 = cur_obj_update_floor_height_and_get_floor();
                 if (absf(find_water_level(o->oPosX, o->oPosZ) - o->oPosY) < 10.0f)
@@ -94,17 +107,15 @@ void bhv_koopa_shell_loop(void) {
                         bhv_koopa_shell_flame_spawn();
                     else
                         koopa_shell_spawn_sparkles(10.0f);
-                } else
+                } else {
                     koopa_shell_spawn_sparkles(10.0f);
-                if (player) {
-                    o->oFaceAngleYaw = player->oMoveAngleYaw;
                 }
-                if (o->oInteractStatus & INT_STATUS_STOP_RIDING) {
-                    o->heldByPlayerIndex = 0;
-                    obj_mark_for_deletion(o);
-                    spawn_mist_particles();
-                    o->oAction = 0;
-                }
+            }
+            if (o->oInteractStatus & INT_STATUS_STOP_RIDING) {
+                o->heldByPlayerIndex = 0;
+                obj_mark_for_deletion(o);
+                spawn_mist_particles();
+                o->oAction = 0;
             }
             break;
     }

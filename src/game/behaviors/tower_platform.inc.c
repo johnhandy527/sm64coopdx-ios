@@ -21,7 +21,9 @@ void bhv_wf_elevator_tower_platform_loop(void) {
 
     switch (o->oAction) {
         case 0:
-            if (gMarioObject && gMarioObject->platform == o) {
+            // Shared elevator activation is real-player-owned. The clone can
+            // still ride the platform through physical displacement.
+            if (cur_obj_is_any_player_on_platform()) {
                 o->oAction++;
                 network_send_object(o);
             }

@@ -196,7 +196,7 @@ void bhv_normal_cap_init(void) {
 }
 
 void normal_cap_set_save_flags(void) {
-    if (o->oBehParams - 1 != 0) { return; }
+    if (o->oBehParams - 1 != 0 || emu_ghost_object_is_clone_marked(o)) { return; }
 
     save_file_clear_flags(SAVE_FLAG_CAP_ON_GROUND);
 
@@ -250,7 +250,7 @@ void bhv_normal_cap_loop(void) {
     if (o->activeFlags == ACTIVE_FLAG_DEACTIVATED)
         normal_cap_set_save_flags();
 
-    if (cap_set_hitbox() == 1)
+    if (cap_set_hitbox() == 1 && !emu_ghost_object_is_clone_marked(o))
         save_file_clear_flags(SAVE_FLAG_CAP_ON_GROUND);
 
     if (o->globalPlayerIndex >= MAX_PLAYERS) {

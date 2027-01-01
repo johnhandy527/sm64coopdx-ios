@@ -4,7 +4,7 @@ void water_level_pillar_undrained(void) {
     struct Object *otherWaterPillar;
     switch (o->oAction) {
         case 0:
-            if (cur_obj_is_mario_ground_pounding_platform()) {
+            if (cur_obj_is_mario_ground_pounding_real_platform()) {
                 o->oAction++;
                 spawn_mist_particles();
                 network_send_object(o);

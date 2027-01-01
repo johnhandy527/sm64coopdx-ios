@@ -292,6 +292,7 @@ static s32 big_boo_update_during_nonlethal_hit(f32 a0) {
 // called every frame once mario lethally hits the boo until the boo is deleted,
 // returns whether death is complete
 static s32 boo_update_during_death(void) {
+    // Death animation and kill progression belong to the real attacker.
     struct Object* player = nearest_player_to_object(o);
     struct Object *parentBigBoo;
 
@@ -696,6 +697,7 @@ static void big_boo_act_4(void) {
     boo_stop();
 #endif
 
+    // The bridge is shared boss progression, not a clone-local reaction.
     struct Object* player = nearest_player_to_object(o);
     s32 distanceToPlayer = player ? dist_between_objects(o, player) : 10000;
 
@@ -860,6 +862,8 @@ void bhv_merry_go_round_boo_manager_loop(void) {
         sync_object_init_field(o, o->oMerryGoRoundBooManagerNumBoosSpawned);
     }
 
+    // Boo spawning and kill progression are real-player ownership events.
+    // Clone proximity must not replace or suppress the real player's target.
     struct Object* player = nearest_player_to_object(o);
     s32 distanceToPlayer = player ? dist_between_objects(o, player) : 10000;
 

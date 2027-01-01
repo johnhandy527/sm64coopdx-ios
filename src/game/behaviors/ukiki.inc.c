@@ -7,13 +7,35 @@
  * Cage ukiki is the ukiki that triggers the cage star.
  */
 
+// Ukiki's home reset is shared object state and includes the gameplay
+// clone as a physical participant.
+static bool ukiki_real_mario_far_away(void) {
+    if (!o) { return false; }
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        struct MarioState *mario = &gMarioStates[i];
+        if (!is_player_active(mario) || mario->marioObj == NULL) {
+            continue;
+        }
+        f32 dx = o->oHomeX - mario->marioObj->oPosX;
+        f32 dy = o->oHomeY - mario->marioObj->oPosY;
+        f32 dz = o->oHomeZ - mario->marioObj->oPosZ;
+        if (sqrtf(dx * dx + dy * dy + dz * dz) <= 2000.0f) { return false; }
+    }
+
+    struct MarioState *nearest = nearest_mario_state_to_object(o);
+    if (nearest == NULL || nearest->marioObj == NULL) {
+        return o->oDistanceToMario > 2000.0f;
+    }
+    return dist_between_objects(o, nearest->marioObj) > 2000.0f;
+}
+
 /**
  * Sets the cap ukiki to its home if Mario is far away
  * or makes him wait to respawn if in water.
  */
 void handle_cap_ukiki_reset(void) {
     if (o->oBehParams2ndByte == UKIKI_CAP) {
-        if (cur_obj_mario_far_away()) {
+        if (ukiki_real_mario_far_away()) {
             cur_obj_set_pos_to_home_and_stop();
             o->oAction = UKIKI_ACT_IDLE;
         } else if (o->oMoveFlags & OBJ_MOVE_MASK_IN_WATER) {
@@ -29,8 +51,9 @@ void handle_cap_ukiki_reset(void) {
 s32 is_cap_ukiki_and_mario_has_normal_cap_on_head(void) {
     if (o->oBehParams2ndByte == UKIKI_CAP) {
         for (s32 i = 0; i < MAX_PLAYERS; i++) {
-            if (!is_player_active(&gMarioStates[i])) { continue; }
-            if (!does_mario_have_normal_cap_on_head(&gMarioStates[i])) { return FALSE; }
+            struct MarioState *mario = &gMarioStates[i];
+            if (!is_player_active(mario)) { continue; }
+            if (!does_mario_have_normal_cap_on_head(mario)) { return FALSE; }
         }
         return TRUE;
     }
@@ -199,7 +222,7 @@ void ukiki_act_return_home(void) {
 void ukiki_act_wait_to_respawn(void) {
     idle_ukiki_taunt();
 
-    if (cur_obj_mario_far_away()) {
+    if (ukiki_real_mario_far_away()) {
         cur_obj_set_pos_to_home_and_stop();
         o->oAction = UKIKI_ACT_IDLE;
     }
@@ -358,6 +381,8 @@ u8 ukiki_act_go_to_cage_continue_dialog(void) { return o->oAction == UKIKI_ACT_G
  * our death. Ukiki is a tad suicidal.
  */
 void ukiki_act_go_to_cage(void) {
+    // The cage dialog, star transition and network ownership belong to real
+    // players; clone proximity must not advance this shared cutscene.
     struct MarioState* marioState = nearest_mario_state_to_object(o);
     struct Object* player = marioState ? marioState->marioObj : NULL;
     s32 angleToPlayer = player ? obj_angle_to_object(o, player) : 0;
@@ -701,8 +726,9 @@ void bhv_ukiki_loop(void) {
 
     if (o->oUkikiHasCap & UKIKI_CAP_ON) {
         for (s32 i = 0; i < MAX_PLAYERS; i++) {
-            if (!is_player_active(&gMarioStates[i])) { continue; }
-            if (!does_mario_have_normal_cap_on_head(&gMarioStates[i])) {
+            struct MarioState *mario = &gMarioStates[i];
+            if (!is_player_active(mario)) { continue; }
+            if (!does_mario_have_normal_cap_on_head(mario)) {
                 o->oAnimState = UKIKI_ANIM_STATE_CAP_ON;
                 break;
             }

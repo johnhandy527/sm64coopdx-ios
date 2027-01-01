@@ -229,9 +229,12 @@ static void wiggler_act_walk(void) {
             o->oWigglerTextStatus = WIGGLER_TEXT_STATUS_SHOWING_DIALOG;
         }
 
-        // If Mario is positioned below the wiggler, assume he entered through the
-        // lower cave entrance, so don't display text.
-        if ((player && player->oPosY < o->oPosY) || (cur_obj_update_dialog_with_cutscene(&gMarioStates[0], 2, 0, CUTSCENE_DIALOG, gBehaviorValues.dialogs.WigglerDialog, wiggler_act_walk_continue_dialog) != 0)) {
+        // If the real local player is positioned below the wiggler, assume he
+        // entered through the lower cave entrance, so don't display text. A
+        // clone's position must not complete this shared dialog/progression.
+        struct Object *realPlayer = gMarioStates[0].marioObj;
+        if (realPlayer && ((realPlayer->oPosY < o->oPosY)
+                || (cur_obj_update_dialog_with_cutscene(&gMarioStates[0], 2, 0, CUTSCENE_DIALOG, gBehaviorValues.dialogs.WigglerDialog, wiggler_act_walk_continue_dialog) != 0))) {
             o->oWigglerTextStatus = WIGGLER_TEXT_STATUS_COMPLETED_DIALOG;
             network_send_object_reliability(o, TRUE);
         }
@@ -296,8 +299,43 @@ u8 wiggler_act_jumped_on_continue_dialog(void) { return o->oAction == WIGGLER_AC
  * Squish and unsquish, then show text and enter either the walking or shrinking
  * action.
  */
+static void wiggler_finish_attack(bool realLocalAttack) {
+    // Because we don't want the wiggler to disappear after being defeated, we
+    // leave its health at 1. This shared transition is independent of dialog.
+    bool finalAttack = (o->oHealth <= 2);
+    if (--o->oHealth <= 1) {
+        o->oHealth = 1;
+        o->oAction = WIGGLER_ACT_SHRINK;
+        cur_obj_become_intangible();
+    } else {
+        o->oAction = WIGGLER_ACT_WALK;
+        o->oMoveAngleYaw = o->oFaceAngleYaw;
+
+        if (o->oHealth == 2) {
+            cur_obj_play_sound_2(SOUND_OBJ_WIGGLER_JUMP);
+            o->oForwardVel = 10.0f;
+            o->oVelY = 70.0f;
+        }
+    }
+
+    // A real local final hit owns the optional star-cutscene presentation.
+    // Carry that attribution into shrink; clone/remote defeats still spawn the
+    // same shared star but never open a slot-zero cutscene here.
+    if (finalAttack && realLocalAttack) {
+        obj_retain_attack_source(o);
+    } else {
+        obj_clear_attack_source(o);
+    }
+    network_send_object_reliability(o, TRUE);
+}
+
 static void wiggler_act_jumped_on(void) {
-    struct MarioState* marioState = nearest_mario_state_to_object(o);
+    // The retained source identifies the real local attacker across dialog
+    // frames. Clone and received attacks still advance shared health, but never
+    // open a slot-zero cutscene on this client.
+    struct MarioState *attacker = obj_get_attack_source(o);
+    bool cloneAttack = obj_attack_source_is_clone(o);
+    bool realAttack = !cloneAttack && attacker == &gMarioStates[0];
 
     // Text to show on first, second, and third attack.
     enum DialogId* attackText[3] = {
@@ -318,25 +356,15 @@ static void wiggler_act_jumped_on(void) {
     // defeated) or go back to walking
     s16 dialogIndex = (o->oHealth - 2);
     if (o->header.gfx.scale[1] >= 4.0f) {
-        if (o->oTimer > 30) {
-            if ((dialogIndex >= 0 && dialogIndex <= 2) && marioState && should_start_or_continue_dialog(marioState, o) && cur_obj_update_dialog_with_cutscene(marioState, 2, 0, CUTSCENE_DIALOG, *attackText[dialogIndex], wiggler_act_jumped_on_continue_dialog) != 0) {
-                // Because we don't want the wiggler to disappear after being
-                // defeated, we leave its health at 1
-                if (--o->oHealth <= 1) {
-                    o->oHealth = 1;
-                    o->oAction = WIGGLER_ACT_SHRINK;
-                    cur_obj_become_intangible();
-                } else {
-                    o->oAction = WIGGLER_ACT_WALK;
-                    o->oMoveAngleYaw = o->oFaceAngleYaw;
-
-                    if (o->oHealth == 2) {
-                        cur_obj_play_sound_2(SOUND_OBJ_WIGGLER_JUMP);
-                        o->oForwardVel = 10.0f;
-                        o->oVelY = 70.0f;
-                    }
+        if (o->oTimer > 30 && dialogIndex >= 0 && dialogIndex <= 2) {
+            if (realAttack) {
+                if (should_start_or_continue_dialog(attacker, o)
+                        && cur_obj_update_dialog_with_cutscene(attacker, 2, 0, CUTSCENE_DIALOG,
+                            *attackText[dialogIndex], wiggler_act_jumped_on_continue_dialog) != 0) {
+                    wiggler_finish_attack(true);
                 }
-                network_send_object_reliability(o, TRUE);
+            } else {
+                wiggler_finish_attack(false);
             }
         }
     } else {
@@ -377,13 +405,18 @@ static void wiggler_act_shrink(void) {
         if (approach_f32_ptr(&o->header.gfx.scale[0], 1.0f, 0.1f)) {
 
             f32* starPos = gLevelValues.starPositions.WigglerStarPos;
+            struct MarioState *attacker = obj_get_attack_source(o);
+            bool realLocalAttack = (attacker == &gMarioStates[0]
+                && !obj_attack_source_is_clone(o));
             struct Object *star = spawn_default_star(starPos[0], starPos[1], starPos[2]);
 
-            // If we're not the closet to Wiggler,
-            // Don't play this cutscene!
-            if (star != NULL && nearest_mario_state_to_object(o) != &gMarioStates[0]) {
-                star->oStarSpawnExtCutsceneFlags = 0;
+            // Presentation follows the final attacker, not whichever participant
+            // happens to be closest during the shrink animation. The star itself
+            // and its shared collection path are unchanged.
+            if (star != NULL) {
+                star->oStarSpawnExtCutsceneFlags = realLocalAttack ? 1 : 0;
             }
+            obj_clear_attack_source(o);
 
             o->oAction = WIGGLER_ACT_FALL_THROUGH_FLOOR;
         }
@@ -419,11 +452,15 @@ void wiggler_jumped_on_attack_handler(void) {
     // Check for if we've already defeated the Wiggler.
     if (o->header.gfx.scale[0] == 1.0f) {
         o->oAction = WIGGLER_ACT_KNOCKBACK;
+        obj_clear_attack_source(o);
         return;
     }
     o->oAction = WIGGLER_ACT_JUMPED_ON;
     o->oForwardVel = o->oVelY = 0.0f;
     o->oWigglerSquishSpeed = 0.4f;
+    // Dialog completion happens on later updates, after the attack status has
+    // been consumed. Retain only this attacker until that transition finishes.
+    obj_retain_attack_source(o);
 }
 
 u8 bhv_wiggler_ignore_if_true(void) {

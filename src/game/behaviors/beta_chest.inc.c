@@ -44,8 +44,12 @@ void bhv_beta_chest_bottom_loop(void) {
 void bhv_beta_chest_lid_loop(void) {
     switch (o->oAction) {
         case BETA_CHEST_ACT_IDLE_CLOSED:
-            if (dist_between_objects(o->parentObj, gMarioObject) < 300.0f) {
-                o->oAction++; // Set to BETA_CHEST_ACT_OPENING
+            if (o->parentObj != NULL) {
+                struct Object *realPlayer = nearest_player_to_object(o->parentObj);
+                if (realPlayer != NULL
+                        && dist_between_objects(o->parentObj, realPlayer) < 300.0f) {
+                    o->oAction++; // Set to BETA_CHEST_ACT_OPENING
+                }
             }
 
             break;

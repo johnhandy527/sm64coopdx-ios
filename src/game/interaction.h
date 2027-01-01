@@ -121,6 +121,9 @@ enum InteractionFlag {
 #define INT_STATUS_HIT_MINE              (1 << 21) /* 0x00200000 */
 #define INT_STATUS_STOP_RIDING           (1 << 22) /* 0x00400000 */
 #define INT_STATUS_TOUCHED_BOB_OMB       (1 << 23) /* 0x00800000 */
+// High-bit annotation for player attacks initiated by the gameplay clone.
+// It is not an attack type; the low-byte attack mask remains unchanged.
+#define INT_STATUS_CLONE_ATTACK          0x80000000u
 
 extern s16 gInteractionInvulnerable;
 extern u8 gPssSlideStarted;
@@ -317,6 +320,9 @@ Stops Mario from riding any currently ridden object (e.g., a Koopa shell or Hoot
 Useful for cleanly dismounting ridden objects
 |descriptionEnd| */
 void mario_stop_riding_object(struct MarioState *m);
+// Remote area cleanup uses these explicit paths; it must not make a remote
+// MarioState look like the local player by temporarily changing playerIndex.
+void mario_stop_riding_object_remote_cleanup(struct MarioState *m);
 
 /* |description|
 Grabs the object currently referenced by Mario's `usedObj` if it's not already being held.
@@ -330,6 +336,7 @@ Causes Mario to drop the object he is currently holding. Sets the held object's 
 Useful for releasing carried objects, such as throwing Bob-ombs or setting down crates
 |descriptionEnd| */
 void mario_drop_held_object(struct MarioState *m);
+void mario_drop_held_object_remote_cleanup(struct MarioState *m);
 
 /* |description|
 Throws the object Mario is currently holding. The object is placed in front of Mario and given a forward velocity.
@@ -398,6 +405,12 @@ Used to check if the player has unlocked certain star doors or progressed far en
 u32 get_door_save_file_flag(struct Object *door);
 
 void mario_process_interactions(struct MarioState *m);
+// Virtual Blinx players use the same handlers as the local player without
+// replacing or consuming the real local player's state.
+bool mario_is_local_player(struct MarioState *m);
+bool mario_is_local_interaction(struct MarioState *m);
+u8 mario_network_global_index(struct MarioState *m);
+void mario_process_ghost_interactions(struct MarioState *m);
 void mario_handle_special_floors(struct MarioState *m);
 
 /* |description|

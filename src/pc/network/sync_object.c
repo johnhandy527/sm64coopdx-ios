@@ -12,6 +12,7 @@
 #include "pc/utils/misc.h"
 #include "data/dynos_cmap.cpp.h"
 #include "pc/debug_context.h"
+#include "pc/emulator/emu_ghost.h"
 
 static void* sSoMap = NULL;
 
@@ -309,23 +310,40 @@ bool sync_object_should_own(u32 syncId) {
         if (shouldOverride) { return shouldOwn; }
     }
 
-    // own held objects
-    if (gMarioStates[0].heldByObj == so->o) { return true; }
+    struct MarioState *local = &gMarioStates[0];
 
-    // don't own other held objects
+    // Only real players participate in persistent ownership arbitration. The
+    // gameplay clone is a local combat/contact actor, not a network owner:
+    // proximity or a transient held/ridden reference must not make this client
+    // responsible for synchronizing a shared object.
+    if (local->heldByObj == so->o || local->heldObj == so->o || local->riddenObj == so->o) {
+        return true;
+    }
     for (s32 i = 1; i < MAX_PLAYERS; i++) {
-        if (gMarioStates[i].heldByObj == so->o) { return false; }
+        struct MarioState *m = &gMarioStates[i];
+        if (emu_ghost_state_is_clone(m)) { continue; }
+        if (m->heldByObj == so->o || m->heldObj == so->o || m->riddenObj == so->o) {
+            return false;
+        }
     }
 
-    if (so->o->oHeldState == HELD_HELD && so->o->heldByPlayerIndex == 0) { return true; }
-
-    // check distance
-    for (s32 i = 0; i < MAX_PLAYERS; i++) {
-        if (i != 0 && !is_player_in_local_area(&gMarioStates[i])) { continue; }
-        if (player_distance(&gMarioStates[0], so->o) > player_distance(&gMarioStates[i], so->o)) { return false; }
+    if (so->o->oHeldState == HELD_HELD) {
+        if (so->o->heldByPlayerIndex == 0) { return true; }
+        // A clone (or a remote player) holding the object never delegates
+        // persistent ownership to this client.
+        if (so->o->heldByPlayerIndex < MAX_PLAYERS) { return false; }
     }
 
-    if (so->o->oHeldState == HELD_HELD && so->o->heldByPlayerIndex != 0) { return false; }
+    // Compare the nearest real local player with each remote participant.
+    // Clone distance is deliberately excluded so it cannot acquire ownership
+    // merely by standing closer than the real player.
+    f32 localDistance = player_distance(local, so->o);
+    for (s32 i = 1; i < MAX_PLAYERS; i++) {
+        struct MarioState *m = &gMarioStates[i];
+        if (emu_ghost_state_is_clone(m)) { continue; }
+        if (!is_player_active(m) || !is_player_in_local_area(m)) { continue; }
+        if (player_distance(m, so->o) < localDistance) { return false; }
+    }
 
     return true;
 }

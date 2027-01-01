@@ -208,7 +208,9 @@ include_directories(${GAME_ROOT}/lib/lua/include)
 # iOS Objective-C sources
 set(IOS_OBJC_FILES
     ${GAME_ROOT}/src/pc/platform_ios.m
+    ${GAME_ROOT}/src/pc/platform_http_ios.m
 )
+set_source_files_properties(${GAME_ROOT}/src/pc/platform_http_ios.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 
 set(ASSET_CATALOG ${GAME_ROOT}/platform/ios/Assets.xcassets)
 

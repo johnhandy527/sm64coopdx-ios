@@ -22,6 +22,8 @@ void piranha_plant_act_idle(void) {
     cur_obj_scale(1);
 #endif
 
+    // The gameplay clone is a valid AI target. Waking the plant is shared
+    // enemy behavior; only player-specific presentation is restricted elsewhere.
     struct Object* player = nearest_player_to_object(o);
     s32 distanceToPlayer = player ? dist_between_objects(o, player) : 10000;
     if (distanceToPlayer < 1200.0f) {
@@ -42,8 +44,15 @@ s32 piranha_plant_check_interactions(void) {
     s32 i;
     s32 interacted = 1;
     if (o->oInteractStatus & INT_STATUS_INTERACTED) {
-        stop_secondary_music(50);
-        if (o->oInteractStatus & INT_STATUS_WAS_ATTACKED) {
+        // The lullaby belongs to a real player. Use attack attribution for
+        // attacks (including remotely delivered ones), and real contact for
+        // non-attack wakeups; a clone must not stop the real player's music.
+        bool wasAttacked = (o->oInteractStatus & INT_STATUS_WAS_ATTACKED) != 0;
+        bool realInteraction = wasAttacked
+            ? obj_attack_has_real_player_attribution(o)
+            : nearest_local_real_colliding_mario_state_to_object(o) != NULL;
+        if (realInteraction) { stop_secondary_music(50); }
+        if (wasAttacked) {
             cur_obj_play_sound_2(SOUND_OBJ2_PIRANHA_PLANT_DYING);
 
             // Spawn 20 intangible purple particles that quickly dissipate.
@@ -55,6 +64,7 @@ s32 piranha_plant_check_interactions(void) {
             o->oAction = PIRANHA_PLANT_ACT_WOKEN_UP;
         }
         o->oInteractStatus = 0;
+        obj_clear_attack_source_if_unretained(o);
     } else {
         interacted = 0;
     }
@@ -90,16 +100,20 @@ void piranha_plant_act_sleeping(void) {
     o->oDamageOrCoinValue = 3;
 #endif
 
+    // Clone proximity can wake/bite the shared plant; only the real local
+    // player's proximity controls its lullaby.
     struct Object* player = nearest_player_to_object(o);
     struct Object* localPlayer = gMarioStates[0].marioObj;
     s32 distanceToPlayer = player ? dist_between_objects(o, player) : 10000;
-    s32 distanceToLocalPlayer = localPlayer ? dist_between_objects(o, localPlayer) : 10000;
+    s32 distanceToLocalPlayer = localPlayer && gMarioStates[0].visibleToObjects
+        ? dist_between_objects(o, localPlayer) : 10000;
     if (distanceToPlayer < 400.0f) {
         if (mario_moving_fast_enough_to_make_piranha_plant_bite()) {
             o->oAction = PIRANHA_PLANT_ACT_WOKEN_UP;
             if (sync_object_is_owned_locally(o->oSyncID)) { network_send_object(o); }
         }
     } else if (distanceToLocalPlayer < 1000.0f) {
+        // Only the real player's proximity controls the shared lullaby.
         play_secondary_music(SEQ_EVENT_PIRANHA_PLANT, 0, 255, 1000);
         o->oPiranhaPlantSleepMusicState = PIRANHA_PLANT_SLEEP_MUSIC_PLAYING;
     } else if (o->oPiranhaPlantSleepMusicState == PIRANHA_PLANT_SLEEP_MUSIC_PLAYING) {
@@ -258,10 +272,13 @@ static s8 sPiranhaPlantBiteSoundFrames[] = { 12, 28, 50, 64, -1 };
  * Piranha Plant will move to the attacked state.
  */
 void piranha_plant_act_biting(void) {
-    struct MarioState* marioState = nearest_mario_state_to_object(o);
-    struct Object* player = marioState ? marioState->marioObj : NULL;
+    struct MarioState *targetState = nearest_mario_state_to_object(o);
+    struct Object* player = targetState ? targetState->marioObj : NULL;
+    // The nearest participant, including the clone, drives shared AI facing
+    // and range. Cap ownership is taken only from the recorded attacker.
     s32 distanceToPlayer = player ? dist_between_objects(o, player) : 10000;
     s32 angleToPlayer = player ? obj_angle_to_object(o, player) : 0;
+    struct MarioState *attacker = obj_get_attack_source(o);
 
     s32 frame = o->header.gfx.animInfo.animFrame;
 
@@ -291,7 +308,9 @@ void piranha_plant_act_biting(void) {
     // If the player is wearing the Metal Cap and interacts with the Piranha
     // Plant, the Piranha Plant will die.
     if (o->oInteractStatus & INT_STATUS_INTERACTED) {
-        if (marioState && marioState->flags & MARIO_METAL_CAP) {
+        // A real or clone metal-cap attack may cause the shared death reaction;
+        // never infer that cap from whichever player happens to be nearest.
+        if (attacker != NULL && (attacker->flags & MARIO_METAL_CAP)) {
             o->oAction = PIRANHA_PLANT_ACT_ATTACKED;
         }
     }
@@ -304,6 +323,8 @@ void piranha_plant_act_biting(void) {
  * This is called from both the "stopped biting" state and the "sleeping" state.
  */
 s32 mario_moving_fast_enough_to_make_piranha_plant_bite(void) {
+    // Wake/bite decisions are shared AI state, so the gameplay clone is a
+    // valid moving target just like a real player.
     struct MarioState* marioState = nearest_mario_state_to_object(o);
     if (!marioState) { return FALSE; }
     if (marioState->vel[1] > 10.0f)
@@ -378,9 +399,11 @@ void bhv_piranha_plant_loop(void) {
         if (draw_distance_scalar_is_infinite()) {
             cur_obj_unhide();
         } else {
+            // WF's height culling is a real-player view effect, not a clone
+            // gameplay interaction. Keep it on slot 0 and handle teardown.
             struct Object* player = gMarioStates[0].marioObj;
             f32 scalar = max(draw_distance_scalar(), 1.0f);
-            if (player->oPosY > 3400.0f * scalar)
+            if (player != NULL && player->oPosY > 3400.0f * scalar)
                 cur_obj_hide();
             else
                 cur_obj_unhide();

@@ -19,6 +19,15 @@ void shelled_koopa_attack_handler(s32 attackType);
 struct Object* obj_spit_fire(s16 relativePosX, s16 relativePosY, s16 relativePosZ, f32 scale, s32 model,
                              f32 startSpeed, f32 endSpeed, s16 movePitch);
 void obj_set_speed_to_zero(void);
+void obj_set_attack_source(struct Object *obj, struct MarioState *attacker);
+struct MarioState *obj_get_attack_source(struct Object *obj);
+bool obj_attack_source_is_clone(struct Object *obj);
+bool obj_attack_has_real_player_attribution(struct Object *obj);
+void obj_retain_attack_source(struct Object *obj);
+bool obj_attack_source_is_retained(struct Object *obj);
+void obj_clear_attack_source(struct Object *obj);
+void obj_clear_attack_source_if_unretained(struct Object *obj);
+void obj_clear_attack_sources(void);
 
 void bhv_koopa_init(void);
 void bhv_koopa_update(void);

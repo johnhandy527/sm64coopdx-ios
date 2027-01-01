@@ -78,6 +78,7 @@ void create_transformation_from_matrices(VEC_OUT Mat4 a0, Mat4 a1, Mat4 a2);
 void obj_set_held_state(struct Object *obj, const BehaviorScript *heldBehavior);
 f32 lateral_dist_between_objects(struct Object *obj1, struct Object *obj2);
 f32 dist_between_objects(struct Object *obj1, struct Object *obj2);
+f32 obj_distance_to_local_player(struct Object *obj);
 f32 dist_between_object_and_point(struct Object *obj, f32 pointX, f32 pointY, f32 pointZ);
 void cur_obj_forward_vel_approach_upward(f32 target, f32 increment);
 s32 approach_f32_signed(INOUT f32 *value, f32 target, f32 increment);
@@ -184,6 +185,13 @@ void cur_obj_move_y_with_terminal_vel(void);
 void cur_obj_compute_vel_xz(void);
 f32 increment_velocity_toward_range(f32 value, f32 center, f32 zeroThreshold, f32 increment);
 s32 obj_check_if_collided_with_object(struct Object *obj1, struct Object *obj2);
+// Explicit clone/local-participant queries. These do not make a slot-0 query
+// implicitly include the replay, which would leak clone contact into shared
+// real-player object behavior.
+s32 obj_check_if_collided_with_gameplay_clone(struct Object *obj);
+s32 obj_check_if_collided_with_local_player(struct Object *obj);
+s32 obj_has_real_player_interaction(struct Object *obj);
+s32 obj_has_local_interaction(struct Object *obj);
 void cur_obj_set_behavior(const BehaviorScript *behavior);
 void obj_set_behavior(struct Object *obj, const BehaviorScript *behavior);
 s32 cur_obj_has_behavior(const BehaviorScript *behavior);
@@ -256,6 +264,7 @@ f32 absf(f32 x);
 s32 absi(s32 a0);
 s32 cur_obj_wait_then_blink(s32 timeUntilBlinking, s32 numBlinks);
 s32 cur_obj_is_mario_ground_pounding_platform(void);
+s32 cur_obj_is_mario_ground_pounding_real_platform(void);
 s32 obj_is_mario_ground_pounding_platform(struct MarioState *m, struct Object *obj);
 void spawn_mist_particles(void);
 void spawn_mist_particles_with_sound(u32 sp18);
@@ -299,6 +308,7 @@ s32 mario_is_within_rectangle(s16 minX, s16 maxX, s16 minZ, s16 maxZ);
 void cur_obj_shake_screen(s32 shake);
 s32 obj_attack_collided_from_other_object(struct Object *obj);
 s32 cur_obj_was_attacked_or_ground_pounded(void);
+s32 cur_obj_was_attacked_or_ground_pounded_real(void);
 void obj_copy_behavior_params(struct Object *dst, struct Object *src);
 void cur_obj_init_animation_and_anim_frame(s32 animIndex, s32 animFrame);
 s32 cur_obj_init_animation_and_check_if_near_end(s32 animIndex);
@@ -311,6 +321,7 @@ void disable_time_stop_including_mario(void);
 s32 cur_obj_check_interacted(void);
 void cur_obj_spawn_loot_blue_coin(void);
 s32 cur_obj_is_any_player_on_platform(void);
+s32 cur_obj_is_any_real_player_on_platform(void);
 f32 cur_obj_lateral_dist_from_obj_to_home(struct Object* obj);
 
 #ifndef VERSION_JP

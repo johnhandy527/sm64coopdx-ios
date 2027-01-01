@@ -67,8 +67,10 @@ void bhv_boo_cage_loop(void) {
                 if (o->parentObj != NULL && o->parentObj->behavior == smlua_override_behavior(bhvBooWithCage)) {
                     play_puzzle_jingle();
                 }
+                // A nearer clone must not suppress or claim the cage's
+                // real-player network transition.
                 struct MarioState* marioState = nearest_mario_state_to_object(o);
-                if (marioState && marioState->playerIndex == 0) {
+                if (mario_is_local_interaction(marioState)) {
                     network_send_object(o);
                 }
                 o->parentObj = NULL;
@@ -104,7 +106,7 @@ void bhv_boo_cage_loop(void) {
                 o->oAction++;
 
                 struct MarioState* marioState = nearest_mario_state_to_object(o);
-                if (marioState && marioState->playerIndex == 0) {
+                if (mario_is_local_interaction(marioState)) {
                     network_send_object(o);
                 }
             }
@@ -118,7 +120,9 @@ void bhv_boo_cage_loop(void) {
             cur_obj_scale(1.0f);
 
             // Set the action to BOO_CAGE_ACT_MARIO_JUMPING_IN when Mario jumps in.
-            if (obj_check_if_collided_with_object(o, gMarioStates[0].marioObj)) {
+            // Both local cooperative actors can enter the shared cage. The
+            // interaction handler, not this proximity check, owns BBH presentation.
+            if (nearest_local_colliding_mario_state_to_object(o) != NULL) {
                 o->oAction++;
             }
 

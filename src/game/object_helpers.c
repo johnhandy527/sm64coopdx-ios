@@ -22,12 +22,15 @@
 #include "mario_actions_cutscene.h"
 #include "memory.h"
 #include "obj_behaviors.h"
+#include "obj_behaviors_2.h"
 #include "object_helpers.h"
+#include "object_collision.h"
 #include "object_list_processor.h"
 #include "rendering_graph_node.h"
 #include "spawn_object.h"
 #include "spawn_sound.h"
 #include "pc/network/network.h"
+#include "pc/emulator/emu_ghost.h"
 #include "pc/lua/smlua_hooks.h"
 #include "pc/lua/utils/smlua_camera_utils.h"
 #include "pc/lua/utils/smlua_model_utils.h"
@@ -372,6 +375,15 @@ f32 dist_between_objects(struct Object *obj1, struct Object *obj2) {
     f32 dz = obj1->oPosZ - obj2->oPosZ;
 
     return sqrtf(dx * dx + dy * dy + dz * dz);
+}
+
+// Some legacy behaviors intentionally use slot 0's distance, rather than the
+// clone-aware distance written by the behavior dispatcher. Keep that ownership
+// boundary explicit when the gameplay clone is present.
+f32 obj_distance_to_local_player(struct Object *obj) {
+    struct Object *localPlayer = gMarioStates[0].marioObj;
+    if (obj == NULL || localPlayer == NULL) { return 25000.0f; }
+    return dist_between_objects(obj, localPlayer);
 }
 
 /* |description|Calculates the 3D distance between an object and a point|descriptionEnd| */
@@ -721,7 +733,12 @@ struct Object *spawn_object_at_origin(struct Object *parent, UNUSED s32 unusedAr
         obj->header.gfx.areaIndex = parent->header.gfx.areaIndex;
         obj->header.gfx.activeAreaIndex = parent->header.gfx.areaIndex;
     }
-    obj->globalPlayerIndex = 0;
+    if (!emu_ghost_object_is_clone_marked(obj)
+            && emu_ghost_interaction_is_active() && gNetworkPlayerLocal != NULL) {
+        obj->globalPlayerIndex = gNetworkPlayerLocal->globalIndex;
+    } else {
+        obj->globalPlayerIndex = 0;
+    }
 
     geo_obj_init((struct GraphNodeObject *) &obj->header.gfx, dynos_model_get_geo(model), gVec3fZero, gVec3sZero);
     smlua_call_event_hooks(HOOK_OBJECT_SET_MODEL, obj, model, smlua_model_util_id_to_ext_id(model));
@@ -1882,14 +1899,54 @@ f32 increment_velocity_toward_range(f32 value, f32 center, f32 zeroThreshold, f3
 
 /* |description|Checks whether obj1's collided object list contains obj2|descriptionEnd| */
 s32 obj_check_if_collided_with_object(struct Object *obj1, struct Object *obj2) {
-    if (obj1 == NULL) { return FALSE; }
-    s32 i;
-    for (i = 0; i < obj1->numCollidedObjs; i++) {
-        if (obj1->collidedObjs[i] == obj2) {
-            return TRUE;
-        }
-    }
+    if (obj1 == NULL || obj2 == NULL) { return FALSE; }
+    // Include overflow player/object pairs as well as the legacy entries.
+    // Otherwise a full four-contact array makes a nearby clone invisible to
+    // ownership queries and private pickup handling.
+    return object_collision_has_contact(obj1, obj2) ? TRUE : FALSE;
+}
 
+s32 obj_check_if_collided_with_gameplay_clone(struct Object *obj) {
+    struct Object *gameplayGhost = emu_ghost_gameplay_object();
+    if (obj == NULL || gameplayGhost == NULL || obj == gameplayGhost) { return FALSE; }
+    return obj_check_if_collided_with_object(obj, gameplayGhost);
+}
+
+s32 obj_check_if_collided_with_local_player(struct Object *obj) {
+    if (obj == NULL) { return FALSE; }
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        struct MarioState *m = &gMarioStates[i];
+        if (!mario_is_local_interaction(m) || !is_player_active(m)
+                || !m->visibleToObjects || m->marioObj == NULL) {
+            continue;
+        }
+        if (obj_check_if_collided_with_object(obj, m->marioObj)) { return TRUE; }
+    }
+    return FALSE;
+}
+
+/* Returns whether a real player currently names this object as an interaction
+ * target. A clone can temporarily write the same object fields during a
+ * guarded handler, so object status alone is not proof of real ownership. */
+s32 obj_has_real_player_interaction(struct Object *obj) {
+    if (obj == NULL) { return FALSE; }
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        struct MarioState *m = &gMarioStates[i];
+        if (!is_player_active(m) || emu_ghost_is_gameplay_state(m)) { continue; }
+        if (m->interactObj == obj || m->usedObj == obj) { return TRUE; }
+    }
+    return FALSE;
+}
+
+/* Local cooperative actors may drive a shared object transition. Remote
+ * players remain owned by their own clients. */
+s32 obj_has_local_interaction(struct Object *obj) {
+    if (obj == NULL) { return FALSE; }
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        struct MarioState *m = &gMarioStates[i];
+        if (!mario_is_local_interaction(m) || !is_player_active(m)) { continue; }
+        if (m->interactObj == obj || m->usedObj == obj) { return TRUE; }
+    }
     return FALSE;
 }
 
@@ -2783,11 +2840,29 @@ s32 cur_obj_wait_then_blink(s32 timeUntilBlinking, s32 numBlinks) {
     return done;
 }
 
-/* |description|Returns `TRUE` if any active player is ground-pounding the current platform object|descriptionEnd| */
+/* |description|Returns `TRUE` if any active participant is ground-pounding the current platform object.
+ * This physical query includes the gameplay clone; progression callers use
+ * cur_obj_is_mario_ground_pounding_real_platform() instead.|descriptionEnd| */
 s32 cur_obj_is_mario_ground_pounding_platform(void) {
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
-        if (!is_player_active(&gMarioStates[i])) { continue; }
-        if (obj_is_mario_ground_pounding_platform(&gMarioStates[i], o)) {
+        struct MarioState *m = &gMarioStates[i];
+        if (!is_player_active(m)) { continue; }
+        if (obj_is_mario_ground_pounding_platform(m, o)) {
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+/* |description|Returns `TRUE` if a real player is ground-pounding the current platform object.
+ * Shared switches, loot and progression never treat a clone landing as their
+ * owner.|descriptionEnd| */
+s32 cur_obj_is_mario_ground_pounding_real_platform(void) {
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        struct MarioState *m = &gMarioStates[i];
+        if (!is_player_active(m) || emu_ghost_is_gameplay_state(m)) { continue; }
+        if (obj_is_mario_ground_pounding_platform(m, o)) {
             return TRUE;
         }
     }
@@ -2948,18 +3023,36 @@ void stub_obj_helpers_4(void) {
 
 /* |description|Returns `TRUE` if Mario is currently standing on the current platform object|descriptionEnd| */
 s32 cur_obj_is_mario_on_platform(void) {
-    if (gMarioObject && gMarioObject->platform == o) {
+    struct Object *localPlayer = gMarioStates[0].marioObj;
+    if (localPlayer && localPlayer->platform == o) {
         return TRUE;
     }
     return FALSE;
 }
 
-/* |description|Returns `TRUE` if any player is standing on the current platform object|descriptionEnd| */
+/* |description|Returns `TRUE` if any active participant is standing on the current platform object.
+ * The gameplay clone is included so it can ride and be displaced physically.|descriptionEnd| */
 s32 cur_obj_is_any_player_on_platform(void) {
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
-        if (!is_player_active(&gMarioStates[i])) { continue; }
-        if (gMarioStates[i].marioObj == NULL) { continue; }
-        if (gMarioStates[i].marioObj->platform == o) {
+        struct MarioState *m = &gMarioStates[i];
+        if (!is_player_active(m)) { continue; }
+        if (m->marioObj == NULL) { continue; }
+        if (m->marioObj->platform == o) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* |description|Returns `TRUE` if a real player is standing on the current platform object.
+ * Use this for shared activation and progression, not for platform motion or
+ * displacement, where the clone must remain a physical participant.|descriptionEnd| */
+s32 cur_obj_is_any_real_player_on_platform(void) {
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        struct MarioState *m = &gMarioStates[i];
+        if (!is_player_active(m) || emu_ghost_is_gameplay_state(m)) { continue; }
+        if (m->marioObj == NULL) { continue; }
+        if (m->marioObj->platform == o) {
             return TRUE;
         }
     }
@@ -3038,6 +3131,7 @@ s32 cur_obj_mario_far_away(void) {
         f32 marioDistToHome = sqrtf(dx * dx + dy * dy + dz * dz);
         if (marioDistToHome <= 2000.0f) { return FALSE; }
     }
+
     return (o->oDistanceToMario > 2000.0f);
 }
 
@@ -3282,7 +3376,7 @@ void clear_time_stop_flags(s32 flags) {
 
 /* |description|Checks whether Mario can activate the current object's textbox within a vertical and horizontal range|descriptionEnd| */
 s32 cur_obj_can_mario_activate_textbox(struct MarioState* m, f32 radius, f32 height, UNUSED s32 unused) {
-    if (!o || !m) { return 0; }
+    if (!o || !m || emu_ghost_is_gameplay_state(m)) { return 0; }
     if (!m->visibleToObjects) { return FALSE; }
     if (o->oDistanceToMario < 1500.0f) {
         f32 latDistToMario = lateral_dist_between_objects(o, m->marioObj);
@@ -3306,7 +3400,7 @@ s32 cur_obj_can_mario_activate_textbox_2(struct MarioState* m, f32 radius, f32 h
 
 /* |description|Ends dialog state for the current object and records Mario's response|descriptionEnd| */
 void cur_obj_end_dialog(struct MarioState* m, s32 dialogFlags, s32 dialogResult) {
-    if (!o || !m) { return; }
+    if (!o || !m || emu_ghost_is_gameplay_state(m)) { return; }
     if (m->playerIndex != 0) { return; }
 
     o->oDialogResponse = dialogResult;
@@ -3319,7 +3413,7 @@ void cur_obj_end_dialog(struct MarioState* m, s32 dialogFlags, s32 dialogResult)
 
 /* |description|Processes object dialog state and returns the dialog response result|descriptionEnd| */
 s32 cur_obj_update_dialog(struct MarioState* m, s32 actionArg, s32 dialogFlags, s32 dialogID, UNUSED s32 unused, u8 (*inContinueDialogFunction)(void)) {
-    if (!o || !m) { return 0; }
+    if (!o || !m || emu_ghost_is_gameplay_state(m)) { return 0; }
     s32 dialogResponse = 0;
     UNUSED s32 doneTurning = TRUE;
 
@@ -3400,7 +3494,7 @@ s32 cur_obj_update_dialog(struct MarioState* m, s32 actionArg, s32 dialogFlags, 
 
 /* |description|Processes dialog state for cutscene-triggered object dialog and returns the dialog result|descriptionEnd| */
 s32 cur_obj_update_dialog_with_cutscene(struct MarioState* m, s32 actionArg, s32 dialogFlags, s32 cutsceneTable, s32 dialogID, u8 (*inContinueDialogFunction)(void)) {
-    if (!o || !m) { return 0; }
+    if (!o || !m || emu_ghost_is_gameplay_state(m)) { return 0; }
     s32 dialogResponse = 0;
     s32 doneTurning = TRUE;
 
@@ -3557,22 +3651,34 @@ s32 obj_attack_collided_from_other_object(struct Object *obj) {
     return touchedOtherObject;
 }
 
-/* |description|Returns `TRUE` if the current object was attacked or ground-pounded and clears interact status|descriptionEnd| */
-s32 cur_obj_was_attacked_or_ground_pounded(void) {
+static s32 cur_obj_was_attacked_or_ground_pounded_impl(bool realOnly) {
     if (!o) { return 0; }
     s32 attacked = FALSE;
 
     if ((o->oInteractStatus & INT_STATUS_INTERACTED)
         && (o->oInteractStatus & INT_STATUS_WAS_ATTACKED)) {
-        attacked = TRUE;
+        attacked = realOnly ? obj_attack_has_real_player_attribution(o) : TRUE;
     }
 
-    if (cur_obj_is_mario_ground_pounding_platform()) {
+    if (realOnly ? cur_obj_is_mario_ground_pounding_real_platform()
+                 : cur_obj_is_mario_ground_pounding_platform()) {
         attacked = TRUE;
     }
 
     o->oInteractStatus = 0;
+    obj_clear_attack_source_if_unretained(o);
     return attacked;
+}
+
+/* |description|Returns `TRUE` if the current object was attacked or ground-pounded and clears interact status|descriptionEnd| */
+s32 cur_obj_was_attacked_or_ground_pounded(void) {
+    return cur_obj_was_attacked_or_ground_pounded_impl(false);
+}
+
+/* Progression variant: clone attacks may remain shared combat, but a clone
+ * ground pound cannot activate switches, star boxes, or puzzle objects. */
+s32 cur_obj_was_attacked_or_ground_pounded_real(void) {
+    return cur_obj_was_attacked_or_ground_pounded_impl(true);
 }
 
 /* |description|Copies behavior parameters from one object to another|descriptionEnd| */

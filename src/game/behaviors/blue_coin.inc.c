@@ -135,7 +135,7 @@ void bhv_blue_coin_switch_loop(void) {
         case BLUE_COIN_SWITCH_ACT_IDLE:
             // If Mario is on the switch and has ground-pounded,
             // recede and get ready to start ticking.
-            if (obj_is_mario_ground_pounding_platform(&gMarioStates[0], o)) {
+            if (cur_obj_is_mario_ground_pounding_real_platform()) {
                 // Set to BLUE_COIN_SWITCH_ACT_RECEDING
                 o->oAction++;
 
@@ -162,8 +162,9 @@ void bhv_blue_coin_switch_loop(void) {
                 // Set to BLUE_COIN_SWITCH_ACT_TICKING
                 o->oAction++;
                 // ???
-                if (gMarioObject) {
-                    o->oPosY = gMarioObject->oPosY - 40.0f;
+                struct Object *localPlayer = gMarioStates[0].marioObj;
+                if (localPlayer != NULL) {
+                    o->oPosY = localPlayer->oPosY - 40.0f;
                 }
 
                 // Spawn particles. There's a function that calls this same function

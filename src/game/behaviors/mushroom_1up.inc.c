@@ -1,8 +1,11 @@
 // mushroom_1up.c.inc
 
 void bhv_1up_interact(void) {
-    struct MarioState* marioState = nearest_mario_state_to_object(o);
-    if (marioState && marioState->playerIndex == 0 && obj_check_if_collided_with_object(o, marioState->marioObj) == 1) {
+    // Extra lives are private rewards. The real local player retains the
+    // normal shared collection path; a clone receives only its own life and
+    // leaves the mushroom available to real players and other clients.
+    struct MarioState *marioState = nearest_local_real_colliding_mario_state_to_object(o);
+    if (marioState != NULL) {
         play_sound(SOUND_GENERAL_COLLECT_1UP, gGlobalSoundSource);
         marioState->numLives++;
         o->activeFlags = ACTIVE_FLAG_DEACTIVATED;
@@ -11,12 +14,20 @@ void bhv_1up_interact(void) {
             marioState->hurtCounter = 0;
         }
 #ifdef VERSION_SH
-        if (marioState->playerIndex == 0) {
-            queue_rumble_data(5, 80);
-        }
+        queue_rumble_data(5, 80);
 #endif
         network_send_collect_item(o);
+        return;
     }
+
+    marioState = nearest_gameplay_clone_colliding_to_object(o);
+    if (marioState == NULL || emu_ghost_pickup_consumed(o)) { return; }
+    marioState->numLives++;
+    if (gLevelValues.mushroom1UpHeal) {
+        marioState->healCounter = 31;
+        marioState->hurtCounter = 0;
+    }
+    emu_ghost_mark_pickup_consumed(o);
 }
 
 void bhv_1up_trigger_init(void) {
@@ -297,6 +308,7 @@ void bhv_1up_hidden_trigger_loop(void) {
         sync_object_init_field(o, o->activeFlags);
     }
 
+    // This trigger owns shared hidden-1-up progression, never clone contact.
     struct Object* player = nearest_player_to_object(o);
     if (player && player == gMarioStates[0].marioObj && obj_check_if_collided_with_object(o, player) == 1) {
         struct Object *hiddenObj = cur_obj_nearest_object_with_behavior(bhvHidden1up);
@@ -368,6 +380,7 @@ void bhv_1up_hidden_in_pole_trigger_loop(void) {
         sync_object_init_field(o, o->activeFlags);
     }
 
+    // Shared trigger ownership remains with real players only.
     struct Object* player = nearest_player_to_object(o);
     if (player && player == gMarioStates[0].marioObj && obj_check_if_collided_with_object(o, player) == 1) {
         struct Object *hiddenObj = cur_obj_nearest_object_with_behavior(bhvHidden1upInPole);
@@ -390,6 +403,7 @@ void bhv_1up_hidden_in_pole_spawner_loop(void) {
         return;
     }
 
+    // Do not let a nearby clone spawn the shared hidden-1-up set.
     struct Object* player = nearest_player_to_object(o);
     s32 distanceToPlayer = player ? dist_between_objects(o, player) : 10000;
     if (player && player == gMarioStates[0].marioObj && distanceToPlayer < 700) {

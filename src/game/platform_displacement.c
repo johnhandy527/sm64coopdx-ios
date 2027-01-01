@@ -29,7 +29,10 @@ void update_mario_platform(void) {
         struct Object* player = gMarioStates[i].marioObj;
 
         if (player == NULL) {
-            return;
+            // Player slots can be sparse (and the gameplay clone owns slot 1).
+            // A missing slot must not prevent later players from getting their
+            // platform pointer updated.
+            continue;
         }
 
         //! If Mario moves onto a rotating platform in a PU, the find_floor call

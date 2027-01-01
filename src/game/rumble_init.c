@@ -6,6 +6,7 @@
 #include "rumble_init.h"
 #include "object_helpers.h"
 #include "pc/djui/djui.h"
+#include "pc/emulator/emu_ghost.h"
 
 s8 D_SH_8031D8F8[0x60];
 
@@ -161,7 +162,7 @@ void queue_rumble_data_object(struct Object* object, s16 a0, s16 a1) {
 }
 
 void queue_rumble_data_mario(struct MarioState* m, s16 a0, s16 a1) {
-    if (!m || m->playerIndex != 0) { return; }
+    if (!m || m->playerIndex != 0 || emu_ghost_is_gameplay_state(m)) { return; }
     queue_rumble_data(a0, a1);
 }
 

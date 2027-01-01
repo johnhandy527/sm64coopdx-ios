@@ -18,6 +18,8 @@ void opened_cannon_act_0(void) {
     cur_obj_become_tangible();
     cur_obj_enable_rendering();
 
+    // Cannon entry and ownership are real-player operations. Do not let a
+    // nearer clone hide a real player's cannon interaction or claim it.
     struct Object* player = nearest_player_to_object(o);
     s32 distanceToPlayer = player ? dist_between_objects(o, player) : 10000;
 
@@ -177,8 +179,9 @@ static void bhv_cannon_base_sanity_check(void) {
         inUse = (gMarioStates[0].action == ACT_IN_CANNON && gMarioStates[0].interactObj == o);
     } else {
         for (s32 i = 0; i < MAX_PLAYERS; i++) {
-            if (!is_player_active(&gMarioStates[i])) { continue; }
-            if (gMarioStates[i].action == ACT_IN_CANNON && gMarioStates[i].interactObj == o) {
+            struct MarioState *m = &gMarioStates[i];
+            if (!is_player_active(m) || emu_ghost_is_gameplay_state(m)) { continue; }
+            if (m->action == ACT_IN_CANNON && m->interactObj == o) {
                 inUse = TRUE;
                 break;
             }

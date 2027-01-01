@@ -66,6 +66,7 @@ u8 camera_lakitu_intro_act_show_dialog_continue_dialog(void) { return o->oCamera
  * the spawn cloud action.
  */
 static void camera_lakitu_intro_act_trigger_cutscene(void) {
+    // Intro dialog and its cloud spawn are shared cutscene progression.
     struct MarioState* marioState = nearest_mario_state_to_object(o);
     if (!marioState) { return; }
     struct Object* player = marioState->marioObj;

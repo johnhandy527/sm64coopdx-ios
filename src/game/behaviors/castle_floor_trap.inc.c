@@ -3,8 +3,11 @@
 void bhv_floor_trap_in_castle_loop(void) {
     u8 onPlatform = FALSE;
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
-        if (!is_player_active(&gMarioStates[i])) { continue; }
-        onPlatform = onPlatform || (gMarioStates[i].marioObj->platform == o);
+        struct MarioState *m = &gMarioStates[i];
+        if (!is_player_active(m)) { continue; }
+        if (m->marioObj != NULL && m->marioObj->platform == o) {
+            onPlatform = TRUE;
+        }
     }
     if (o->parentObj) {
         if (onPlatform) {
@@ -23,8 +26,11 @@ void bhv_castle_floor_trap_init(void) {
 }
 
 void bhv_castle_floor_trap_open_detect(void) {
-    if (gMarioStates[0].action == ACT_SPECIAL_EXIT_AIRBORNE
+    if ((gMarioStates[0].action == ACT_SPECIAL_EXIT_AIRBORNE
         || gMarioStates[0].action == ACT_SPECIAL_DEATH_EXIT)
+        || (emu_ghost_gameplay_state() != NULL
+        && (emu_ghost_gameplay_state()->action == ACT_SPECIAL_EXIT_AIRBORNE
+        || emu_ghost_gameplay_state()->action == ACT_SPECIAL_DEATH_EXIT)))
         o->oAction = 4; // rotates trapdoor so it looks always open
     else {
         o->oAngleVelRoll = 0x400;

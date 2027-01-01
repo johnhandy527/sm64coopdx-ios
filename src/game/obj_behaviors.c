@@ -25,6 +25,7 @@
 #include "mario_misc.h"
 #include "memory.h"
 #include "obj_behaviors.h"
+#include "obj_behaviors_2.h"
 #include "object_helpers.h"
 #include "object_list_processor.h"
 #include "rendering_graph_node.h"
@@ -35,6 +36,7 @@
 #include "engine/surface_load.h"
 #include "pc/network/network.h"
 #include "pc/network/network_player.h"
+#include "pc/emulator/emu_ghost.h"
 #include "pc/lua/smlua.h"
 #include "pc/lua/utils/smlua_model_utils.h"
 #include "pc/lua/utils/smlua_obj_utils.h"
@@ -519,6 +521,25 @@ s8 is_point_within_radius_of_mario(f32 x, f32 y, f32 z, s32 dist) {
     return FALSE;
 }
 
+/* Real-player-only counterpart used by shared puzzle/progression mechanics. */
+s8 is_point_within_radius_of_real_mario(f32 x, f32 y, f32 z, s32 dist) {
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        struct MarioState *mario = &gMarioStates[i];
+        if (emu_ghost_is_gameplay_state(mario)) { continue; }
+        if (!is_player_active(mario) || !mario->visibleToObjects) { continue; }
+        struct Object* player = mario->marioObj;
+        if (!player) { continue; }
+        f32 mGfxX = player->header.gfx.pos[0];
+        f32 mGfxY = player->header.gfx.pos[1];
+        f32 mGfxZ = player->header.gfx.pos[2];
+        if ((x - mGfxX) * (x - mGfxX) + (y - mGfxY) * (y - mGfxY) + (z - mGfxZ) * (z - mGfxZ)
+            < (f32)(dist * dist)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 /* |description|Checks if a point is within distance from any active Mario's graphical position|descriptionEnd| */
 s8 is_point_within_radius_of_any_player(f32 x, f32 y, f32 z, s32 dist) {
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
@@ -541,6 +562,12 @@ s8 is_point_within_radius_of_any_player(f32 x, f32 y, f32 z, s32 dist) {
 /* |description|Checks if `m` is in the current course/act/level/area and isn't bubbled|descriptionEnd| */
 u8 is_player_active(struct MarioState* m) {
     if (!m) { return FALSE; }
+    if (emu_ghost_state_is_clone(m)) {
+        // Private slot ownership can outlive the active object. An inactive
+        // clone is not a disconnected real player and must not become active
+        // through the network player's default type.
+        return emu_ghost_is_gameplay_state(m) && m->action != ACT_BUBBLED;
+    }
     if (gNetworkType == NT_NONE && m == &gMarioStates[0]) { return TRUE; }
     if (m->action == ACT_BUBBLED) { return FALSE; }
     struct NetworkPlayer* np = &gNetworkPlayers[m->playerIndex];
@@ -562,6 +589,10 @@ u8 is_player_active(struct MarioState* m) {
 u8 is_other_player_active(void) {
     for (s32 i = 1; i < MAX_PLAYERS; i++) {
         struct MarioState *m = &gMarioStates[i];
+        // The Blinx clone is a local gameplay participant, not another
+        // networked player. In particular, it must not suppress death warps
+        // or single-player boss/cutscene ownership.
+        if (emu_ghost_is_gameplay_state(m)) { continue; }
         if (is_player_active(m)) { return TRUE; }
     }
     return FALSE;
@@ -570,6 +601,9 @@ u8 is_other_player_active(void) {
 /* |description|Checks if `m` is in the current course/act/level/area|descriptionEnd| */
 u8 is_player_in_local_area(struct MarioState* m) {
     if (!m) { return FALSE; }
+    if (emu_ghost_state_is_clone(m)) {
+        return emu_ghost_is_gameplay_state(m);
+    }
     if (gNetworkType == NT_NONE && m == &gMarioStates[0]) { return TRUE; }
     struct NetworkPlayer* np = &gNetworkPlayers[m->playerIndex];
     if (np == gNetworkPlayerServer && gServerSettings.headlessServer) { return FALSE; }
@@ -586,24 +620,94 @@ u8 is_player_in_local_area(struct MarioState* m) {
     return TRUE;
 }
 
-/* |description|Gets the nearest active Mario who isn't bubbled to `obj`|descriptionEnd| */
-struct MarioState* nearest_mario_state_to_object(struct Object *obj) {
+static struct MarioState *nearest_mario_state_to_object_filtered(struct Object *obj, s32 realOnly) {
     if (!obj) { return NULL; }
     struct MarioState* nearest = NULL;
     f32 nearestDist = 0;
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
-        if (!gMarioStates[i].marioObj) { continue; }
-        if (gMarioStates[i].marioObj == obj) { continue; }
-        if (!gMarioStates[i].visibleToObjects) { continue; }
-        if (!is_player_active(&gMarioStates[i])) { continue; }
-        float dist = dist_between_objects(obj, gMarioStates[i].marioObj);
+        struct MarioState *m = &gMarioStates[i];
+        if (!m->marioObj) { continue; }
+        if (m->marioObj == obj) { continue; }
+        if (!m->visibleToObjects) { continue; }
+        if (!is_player_active(m)) { continue; }
+        if (realOnly && emu_ghost_is_gameplay_state(m)) { continue; }
+        float dist = dist_between_objects(obj, m->marioObj);
         if (nearest == NULL || dist < nearestDist) {
-            nearest = &gMarioStates[i];
+            nearest = m;
             nearestDist = dist;
         }
     }
 
     return nearest;
+}
+
+/* |description|Gets the nearest active Mario who isn't bubbled to `obj`|descriptionEnd| */
+struct MarioState* nearest_mario_state_to_object(struct Object *obj) {
+    return nearest_mario_state_to_object_filtered(obj, FALSE);
+}
+
+/* Gets the nearest real player, excluding the local gameplay clone. Shared
+ * progression and object ownership must not be driven by replay contact. */
+struct MarioState* nearest_real_mario_state_to_object(struct Object *obj) {
+    return nearest_mario_state_to_object_filtered(obj, TRUE);
+}
+
+struct Object *nearest_real_player_to_object(struct Object *obj) {
+    struct MarioState *nearest = nearest_real_mario_state_to_object(obj);
+    return nearest != NULL ? nearest->marioObj : NULL;
+}
+
+enum NearestCollidingFilter {
+    NEAREST_COLLIDING_ANY,
+    NEAREST_COLLIDING_GAMEPLAY_CLONE,
+    NEAREST_COLLIDING_REAL,
+    NEAREST_COLLIDING_LOCAL_REAL,
+    NEAREST_COLLIDING_LOCAL,
+};
+
+static struct MarioState *nearest_colliding_mario_state_filtered(struct Object *obj, s32 filter) {
+    if (obj == NULL) { return NULL; }
+    struct MarioState *nearest = NULL;
+    f32 nearestDist = 0.0f;
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        struct MarioState *m = &gMarioStates[i];
+        bool gameplayClone = emu_ghost_is_gameplay_state(m);
+        if (m->marioObj == NULL || m->marioObj == obj || !m->visibleToObjects
+                || !is_player_active(m)
+                || (filter == NEAREST_COLLIDING_GAMEPLAY_CLONE && !gameplayClone)
+                || (filter == NEAREST_COLLIDING_REAL && gameplayClone)
+                || (filter == NEAREST_COLLIDING_LOCAL_REAL && !mario_is_local_player(m))
+                || (filter == NEAREST_COLLIDING_LOCAL && !mario_is_local_interaction(m))
+                || !obj_check_if_collided_with_object(obj, m->marioObj)) {
+            continue;
+        }
+        f32 dist = dist_between_objects(obj, m->marioObj);
+        if (nearest == NULL || dist < nearestDist) {
+            nearest = m;
+            nearestDist = dist;
+        }
+    }
+    return nearest;
+}
+
+struct MarioState *nearest_colliding_mario_state_to_object(struct Object *obj) {
+    return nearest_colliding_mario_state_filtered(obj, NEAREST_COLLIDING_ANY);
+}
+
+struct MarioState *nearest_local_colliding_mario_state_to_object(struct Object *obj) {
+    return nearest_colliding_mario_state_filtered(obj, NEAREST_COLLIDING_LOCAL);
+}
+
+struct MarioState *nearest_real_colliding_mario_state_to_object(struct Object *obj) {
+    return nearest_colliding_mario_state_filtered(obj, NEAREST_COLLIDING_REAL);
+}
+
+struct MarioState *nearest_local_real_colliding_mario_state_to_object(struct Object *obj) {
+    return nearest_colliding_mario_state_filtered(obj, NEAREST_COLLIDING_LOCAL_REAL);
+}
+
+struct MarioState *nearest_gameplay_clone_colliding_to_object(struct Object *obj) {
+    return nearest_colliding_mario_state_filtered(obj, NEAREST_COLLIDING_GAMEPLAY_CLONE);
 }
 
 /* |description|Gets the nearest possible Mario to `obj` despite anything like bubbled state or enemy visibility|descriptionEnd| */
@@ -625,6 +729,29 @@ struct MarioState* nearest_possible_mario_state_to_object(struct Object *obj) {
     return nearest;
 }
 
+/* Gets the nearest real local player or active gameplay clone. Remote network
+ * players remain eligible for nearest_mario_state_to_object(), but must not
+ * take ownership of a local object's interaction or spawn path. */
+struct MarioState* nearest_local_interaction_mario_state_to_object(struct Object *obj) {
+    if (!obj) { return NULL; }
+    struct MarioState* nearest = NULL;
+    f32 nearestDist = 0;
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        struct MarioState *m = &gMarioStates[i];
+        if (m->marioObj == NULL || m->marioObj == obj) { continue; }
+        if (!m->visibleToObjects || !is_player_active(m)
+                || !mario_is_local_interaction(m)) {
+            continue;
+        }
+        float dist = dist_between_objects(obj, m->marioObj);
+        if (nearest == NULL || dist < nearestDist) {
+            nearest = m;
+            nearestDist = dist;
+        }
+    }
+    return nearest;
+}
+
 /* |description|Gets the nearest player (Mario Object) to `obj`|descriptionEnd| */
 struct Object* nearest_player_to_object(struct Object *obj) {
     if (!obj) { return NULL; }
@@ -640,22 +767,20 @@ struct MarioState *nearest_interacting_mario_state_to_object(struct Object *obj)
     f32 nearestDist = 0;
 
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
-        if (!gMarioStates[i].marioObj) { continue; }
-        if (gMarioStates[i].marioObj == obj) { continue; }
-        if (gMarioStates[i].interactObj != obj) { continue; }
-        if (!gMarioStates[i].visibleToObjects) { continue; }
-        if (!is_player_active(&gMarioStates[i])) { continue; }
-        float dist = dist_between_objects(obj, gMarioStates[i].marioObj);
+        struct MarioState *m = &gMarioStates[i];
+        if (!m->marioObj || m->marioObj == obj || m->interactObj != obj
+                || !m->visibleToObjects || !is_player_active(m)) {
+            continue;
+        }
+        float dist = dist_between_objects(obj, m->marioObj);
         if (nearest == NULL || dist < nearestDist) {
-            nearest = &gMarioStates[i];
+            nearest = m;
             nearestDist = dist;
         }
     }
 
-    if (nearest == NULL) {
-        nearest = &gMarioStates[0];
-    }
-
+    // An interacting query must not invent a slot-zero contact. Callers which
+    // need a visual fallback use nearest_mario_state_to_object() explicitly.
     return nearest;
 }
 

@@ -9,6 +9,7 @@
 #include "game/game_init.h"
 #include "game/mario.h"
 #include "game/memory.h"
+#include "game/obj_behaviors.h"
 #include "game/obj_behaviors_2.h"
 #include "game/object_helpers.h"
 #include "game/object_list_processor.h"
@@ -1312,7 +1313,14 @@ void cur_obj_update(void) {
     if (gCurrentObject->activeFlags & ACTIVE_FLAG_DORMANT) {
         gCurrentObject->header.gfx.node.flags &= ~GRAPH_RENDER_ACTIVE;
         gCurrentObject->oInteractStatus = INT_STATUS_INTERACTED;
+        obj_clear_attack_source(gCurrentObject);
         return;
+    }
+    if ((gCurrentObject->oInteractStatus & INT_STATUS_INTERACTED) == 0) {
+        // A skipped update must not leave an old attacker attached to a reused
+        // object. A new attack always has INT_STATUS_INTERACTED set. Wiggler's
+        // explicitly retained source survives until its dialog completes.
+        obj_clear_attack_source_if_unretained(gCurrentObject);
     }
 
     // handle network area timer
@@ -1359,17 +1367,24 @@ cur_obj_update_begin:;
     BhvCommandProc bhvCmdProc = NULL;
     s32 bhvProcResult;
 
-    // Calculate the distance from the object to Mario.
+    // Legacy distance/angle fields describe the nearest active participant.
+    // In particular, the gameplay clone is visible to enemies just like a real
+    // player. Do not fall back to slot zero when that participant is elsewhere.
+    struct Object *targetPlayer = nearest_player_to_object(gCurrentObject);
+    if (targetPlayer == NULL) { targetPlayer = gMarioObject; }
     if (objFlags & OBJ_FLAG_COMPUTE_DIST_TO_MARIO) {
-        gCurrentObject->oDistanceToMario = dist_between_objects(gCurrentObject, gMarioObject);
+        gCurrentObject->oDistanceToMario = targetPlayer != NULL
+            ? dist_between_objects(gCurrentObject, targetPlayer) : 20000.0f;
         distanceFromMario = gCurrentObject->oDistanceToMario;
     } else {
         distanceFromMario = 0.0f;
     }
 
-    // Calculate the angle from the object to Mario.
+    // Calculate the angle from the object to the same target used above.
     if (objFlags & OBJ_FLAG_COMPUTE_ANGLE_TO_MARIO) {
-        gCurrentObject->oAngleToMario = obj_angle_to_object(gCurrentObject, gMarioObject);
+        gCurrentObject->oAngleToMario = targetPlayer != NULL
+            ? obj_angle_to_object(gCurrentObject, targetPlayer)
+            : gCurrentObject->oAngleToMario;
     }
 
     // If the object's action has changed, reset the action timer.
@@ -1478,6 +1493,7 @@ cur_obj_update_end:;
             gCurrentObject->areaTimerRunOnceCallback();
         }
     }
+    obj_clear_attack_source_if_unretained(gCurrentObject);
 }
 
 u16 position_based_random_u16(void) {

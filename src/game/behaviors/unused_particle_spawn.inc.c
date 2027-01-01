@@ -14,7 +14,7 @@ void bhv_unused_particle_spawn_loop(void) {
         obj_mark_for_deletion(o);
     }
 
-    if (obj_check_if_collided_with_object(o, gMarioObject)) {
+    if (nearest_colliding_mario_state_to_object(o) != NULL) {
         obj_mark_for_deletion(o);
 
         for (i = 0; i < 10; i++) {

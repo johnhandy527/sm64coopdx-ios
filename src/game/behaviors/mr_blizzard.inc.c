@@ -107,6 +107,7 @@ static void mr_blizzard_act_spawn_snowball(void) {
  */
 
 static void mr_blizzard_act_hide_unhide(void) {
+    // Rising from the ground is shared activation, including clone awareness.
     struct Object* player = nearest_player_to_object(o);
     s32 distanceToPlayer = player ? dist_between_objects(o, player) : 10000;
     s32 angleToPlayer = player ? obj_angle_to_object(o, player) : 0;
@@ -163,18 +164,18 @@ static void mr_blizzard_act_rise_from_ground(void) {
  */
 
 static void mr_blizzard_act_rotate(void) {
-    struct Object* player = nearest_player_to_object(o);
+    // Shared boss AI may target the gameplay clone. Ownership and cap payout
+    // are handled separately in the death handler.
+    struct MarioState *targetState = nearest_mario_state_to_object(o);
+    struct Object* player = targetState ? targetState->marioObj : NULL;
     s32 distanceToPlayer = player ? dist_between_objects(o, player) : 10000;
     s32 angleToPlayer = player ? obj_angle_to_object(o, player) : 0;
 
     s16 angleDiff;
     f32 prevDizziness;
-    // While Mr. Blizzard is on the ground, rotate toward Mario at
-    // 8.4375 degrees/frame.
     if (o->oMoveFlags & OBJ_MOVE_MASK_ON_GROUND) {
         cur_obj_rotate_yaw_toward(angleToPlayer, 0x600);
 
-        // Modify the ChangeInDizziness based on Mario's angle to Mr. Blizzard.
         angleDiff = angleToPlayer - o->oMoveAngleYaw;
         if (angleDiff != 0) {
             if (angleDiff < 0) {
@@ -182,40 +183,32 @@ static void mr_blizzard_act_rotate(void) {
             } else {
                 o->oMrBlizzardChangeInDizziness += 8.0f;
             }
-
-            // Incremement Dizziness by value of ChangeInDizziness
             o->oMrBlizzardDizziness += o->oMrBlizzardChangeInDizziness;
         } else if (o->oMrBlizzardDizziness != 0.0f) {
             prevDizziness = o->oMrBlizzardDizziness;
-            // Slowly move Dizziness back to 0 by making ChangeInDizziness positive if Dizziness
-            // is negative, and making ChangeInDizziness negative if Dizziness is positive.
             if (o->oMrBlizzardDizziness < 0.0f) {
                 approach_f32_ptr(&o->oMrBlizzardChangeInDizziness, 1000.0f, 80.0f);
             } else {
                 approach_f32_ptr(&o->oMrBlizzardChangeInDizziness, -1000.0f, 80.0f);
             }
-
             o->oMrBlizzardDizziness += o->oMrBlizzardChangeInDizziness;
-            // If prevDizziness has a different sign than Dizziness,
-            // set Dizziness and ChangeInDizziness to 0.
             if (prevDizziness * o->oMrBlizzardDizziness < 0.0f) {
                 o->oMrBlizzardDizziness = o->oMrBlizzardChangeInDizziness = 0.0f;
             }
         }
-        // If Dizziness is not 0 and Mr. Blizzard's FaceRollAngle has a magnitude greater than
-        // 67.5 degrees move to death action, delete the snowball, and make Mr. Blizzard intangible.
+
+        // Preserve the original dizziness state machine. In particular, a
+        // nonzero dizziness value does not also trigger burrow/throw branches.
         if (o->oMrBlizzardDizziness != 0.0f) {
             if (absi(o->oFaceAngleRoll) > 0x3000) {
                 o->oAction = MR_BLIZZARD_ACT_DEATH;
                 o->prevObj = o->oMrBlizzardHeldObj = NULL;
                 network_send_object(o);
             }
-            // If Mario gets too far away, move to burrow action and delete the snowball.
         } else if (distanceToPlayer > 1500.0f) {
             o->oAction = MR_BLIZZARD_ACT_BURROW;
             o->oMrBlizzardChangeInDizziness = 300.0f;
             o->prevObj = o->oMrBlizzardHeldObj = NULL;
-            // After 60 frames, if Mario is within 11.25 degrees of Mr. Blizzard, throw snowball action.
         } else if (o->oTimer > 60 && abs_angle_diff(angleToPlayer, o->oMoveAngleYaw) < 0x800) {
             if (sync_object_is_owned_locally(o->oSyncID)) {
                 o->oAction = MR_BLIZZARD_ACT_THROW_SNOWBALL;
@@ -232,8 +225,13 @@ static void mr_blizzard_act_rotate(void) {
  */
 
 static void mr_blizzard_act_death(void) {
-    struct Object* player = nearest_player_to_object(o);
+    struct MarioState *nearestState = nearest_mario_state_to_object(o);
+    struct Object* player = nearestState ? nearestState->marioObj : NULL;
     s32 distanceToPlayer = player ? dist_between_objects(o, player) : 10000;
+    // Cap ownership is a real-player transition. If a clone led the defeat,
+    // leave the cap on the boss for a real player to claim later.
+    bool realLocalDefeat = nearestState == &gMarioStates[0]
+        && is_player_active(nearestState) && nearestState->visibleToObjects;
 
     cur_obj_become_intangible();
     struct Object *cap;
@@ -243,7 +241,7 @@ static void mr_blizzard_act_death(void) {
             cur_obj_play_sound_2(SOUND_OBJ_SNOW_SAND1);
             // If Mr. Blizzard is wearing Mario's cap, clear
             // the save flag and spawn Mario's cap.
-            if (o->oAnimState) {
+            if (o->oAnimState && realLocalDefeat) {
                 gMarioStates[0].cap &= ~SAVE_FLAG_CAP_ON_MR_BLIZZARD;
 
                 cap = spawn_object_relative(0, 5, 105, 0, o, gMarioStates[0].character->capModelId, bhvNormalCap);
@@ -340,6 +338,7 @@ static void mr_blizzard_act_burrow(void) {
  */
 
 static void mr_blizzard_act_jump(void) {
+    // Jumping AI is shared; ownership checks below still use real players only.
     struct Object* player = nearest_player_to_object(o);
     s32 distanceToPlayer = player ? dist_between_objects(o, player) : 10000;
 

@@ -59,7 +59,10 @@ void bhv_hidden_star_loop(void) {
 }
 
 void bhv_hidden_star_trigger_loop(void) {
-    if ((o->oInteractStatus & INT_STATUS_INTERACTED) || (gMarioStates[0].visibleToObjects && obj_check_if_collided_with_object(o, gMarioObjects[0]) == 1)) {
+    struct MarioState *realContact = nearest_colliding_mario_state_to_object(o);
+    bool realStatus = (o->oInteractStatus & INT_STATUS_INTERACTED)
+        && obj_has_real_player_interaction(o);
+    if (realContact != NULL || realStatus) {
         struct Object *hiddenStar = cur_obj_nearest_object_with_behavior(bhvHiddenStar);
         if (hiddenStar != NULL) {
 
@@ -69,12 +72,14 @@ void bhv_hidden_star_trigger_loop(void) {
             }
             spawn_orange_number(hiddenStar->oHiddenStarTriggerCounter, 0, 0, 0);
 
-            // Set the last person who interacted with a secret to the
-            // parent so only they get the star cutscene.
-            struct MarioState *player = nearest_mario_state_to_object(o);
-            if (player) {
-                hiddenStar->oHiddenStarLastInteractedObject = player;
+            // Only a real-local secret contact may receive the cutscene. A
+            // clone can advance the shared counter without becoming slot 0.
+            struct MarioState *player = nearest_local_real_colliding_mario_state_to_object(o);
+            if (player == NULL
+                    && (gMarioStates[0].interactObj == o || gMarioStates[0].usedObj == o)) {
+                player = &gMarioStates[0];
             }
+            hiddenStar->oHiddenStarLastInteractedObject = player;
 
 #ifdef VERSION_JP
             play_sound(SOUND_MENU_STAR_SOUND, gGlobalSoundSource);
@@ -88,7 +93,7 @@ void bhv_hidden_star_trigger_loop(void) {
         }
 
         o->activeFlags = ACTIVE_FLAG_DEACTIVATED;
-        if (!(o->oInteractStatus & INT_STATUS_INTERACTED)) {
+        if (!realStatus) {
             network_send_collect_item(o);
         }
     }

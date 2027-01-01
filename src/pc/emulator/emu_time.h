@@ -38,6 +38,10 @@ void emu_time_loadstate(void);
 void emu_time_toggle_record(void);
 void emu_time_toggle_playback(void);
 
+// Called after a Blinx take has restored its exact start state. Clears stale
+// rewind history and returns the normal simulation controls to their default.
+void emu_time_blinx_rewind_complete(void);
+
 bool emu_time_is_fast_forwarding(void);
 bool emu_time_is_slowing(void);
 bool emu_time_is_time_paused(void);

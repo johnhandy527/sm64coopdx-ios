@@ -11,8 +11,10 @@ void elevator_act_0(void) {
 
     u8 onPlatform = FALSE;
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
-        if (!is_player_active(&gMarioStates[i])) { continue; }
-        onPlatform = onPlatform || gMarioStates[i].marioObj->platform == o;
+        struct MarioState *m = &gMarioStates[i];
+        if (!is_player_active(m)) { continue; }
+        if (m->marioObj == NULL) { continue; }
+        onPlatform = onPlatform || m->marioObj->platform == o;
     }
 
     o->oVelY = 0;
@@ -36,7 +38,7 @@ void elevator_act_0(void) {
         }
     }
 
-    if (marioState && marioState->playerIndex == 0 && o->oAction != 0) { network_send_object(o); }
+    if (mario_is_local_interaction(marioState) && o->oAction != 0) { network_send_object(o); }
 }
 
 void elevator_act_1(void) {
@@ -60,7 +62,7 @@ void elevator_act_1(void) {
         }
     }
 
-    if (marioState && marioState->playerIndex == 0 && o->oAction != 1) { network_send_object(o); }
+    if (mario_is_local_interaction(marioState) && o->oAction != 1) { network_send_object(o); }
 }
 
 void elevator_act_2(void) { // Pretty similar code to action 1
@@ -87,7 +89,7 @@ void elevator_act_2(void) { // Pretty similar code to action 1
         }
     }
 
-    if (marioState && marioState->playerIndex == 0 && o->oAction != 2) { network_send_object(o); }
+    if (mario_is_local_interaction(marioState) && o->oAction != 2) { network_send_object(o); }
 }
 
 void elevator_act_4(void) {
@@ -102,7 +104,7 @@ void elevator_act_4(void) {
         o->oAction = 1;
     }
 
-    if (marioState && marioState->playerIndex == 0 && o->oAction != 4) { network_send_object(o); }
+    if (mario_is_local_interaction(marioState) && o->oAction != 4) { network_send_object(o); }
 }
 
 void elevator_act_3(void) // nearly identical to action 2
@@ -118,7 +120,7 @@ void elevator_act_3(void) // nearly identical to action 2
         o->oAction = 0;
     }
 
-    if (marioState && marioState->playerIndex == 0 && o->oAction != 3) { network_send_object(o); }
+    if (mario_is_local_interaction(marioState) && o->oAction != 3) { network_send_object(o); }
 }
 
 void bhv_elevator_init(void) {
@@ -157,7 +159,9 @@ void bhv_elevator_loop(void) {
     CUR_OBJ_CALL_ACTION_FUNCTION(sElevatorActions);
 
     // allow bubbled players to pass through
-    if (gMarioStates[0].action == ACT_BUBBLED) {
+    if (gMarioStates[0].action == ACT_BUBBLED
+            || (emu_ghost_gameplay_state() != NULL
+                && emu_ghost_gameplay_state()->action == ACT_BUBBLED)) {
         cur_obj_become_intangible();
     } else {
         cur_obj_become_tangible();

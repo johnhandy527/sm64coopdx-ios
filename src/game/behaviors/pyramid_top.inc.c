@@ -155,13 +155,17 @@ void bhv_pyramid_top_fragment_loop(void) {
  */
 void bhv_pyramid_pillar_touch_detector_loop(void) {
     cur_obj_become_tangible();
-    if ((o->oInteractStatus & INT_STATUS_INTERACTED) || obj_check_if_collided_with_object(o, gMarioStates[0].marioObj) == 1) {
-        // Increase the pyramid top's count of pillars touched.
+    struct MarioState *realContact = nearest_colliding_mario_state_to_object(o);
+    bool realStatus = (o->oInteractStatus & INT_STATUS_INTERACTED)
+        && obj_has_real_player_interaction(o);
+    if (realContact != NULL || realStatus) {
+        // Increase the pyramid top's count of pillars touched. Clone contact
+        // may touch the detector physically but cannot advance shared progress.
         if (o->parentObj) {
             o->parentObj->oPyramidTopPillarsTouched++;
         }
         o->activeFlags = ACTIVE_FLAG_DEACTIVATED;
-        if (!(o->oInteractStatus & INT_STATUS_INTERACTED)) {
+        if (!realStatus) {
             network_send_collect_item(o);
         }
     }

@@ -122,8 +122,8 @@ void bully_check_mario_collision(void) {
 
         // Get the player who interacted with us.
         struct MarioState *player = nearest_interacting_mario_state_to_object(o);
-        if (player) {
-            o->oBullyLastNetworkPlayerIndex = gNetworkPlayers[player->playerIndex].globalIndex;
+        if (player != NULL) {
+            o->oBullyLastNetworkPlayerIndex = mario_network_global_index(player);
         }
     }
 }

@@ -11,11 +11,14 @@
 #include "object_fields.h"
 #include "object_helpers.h"
 #include "object_list_processor.h"
+#include "obj_behaviors_2.h"
+#include "object_collision.h"
 #include "spawn_object.h"
 #include "types.h"
 #include "pc/network/network.h"
 #include "pc/lua/smlua_hooks.h"
 #include "pc/debug_context.h"
+#include "pc/emulator/emu_ghost.h"
 
 /**
  * An unused linked list struct that seems to have been replaced by ObjectNode.
@@ -207,6 +210,12 @@ UNUSED static void unused_delete_leaf_nodes(struct Object *obj) {
  */
 void unload_object(struct Object *obj) {
     if (!obj) { return; }
+    bool gameplayGhostUnloaded = emu_ghost_on_object_unloaded(obj);
+    obj_clear_attack_source(obj);
+    // Collision arrays are frame-local, but cleanup can happen before the next
+    // clear pass. Drop the unloaded slot now so the clone dispatcher never
+    // dereferences a stale pool entry.
+    remove_object_collision_references(obj);
     obj->activeFlags = ACTIVE_FLAG_DEACTIVATED;
     obj->prevObj = NULL;
 
@@ -219,17 +228,18 @@ void unload_object(struct Object *obj) {
     obj->header.gfx.node.flags &= ~GRAPH_RENDER_CYLBOARD;
     obj->header.gfx.node.flags &= ~GRAPH_RENDER_ACTIVE;
 
-    // Clear Mario object pointers
-    if (obj->behavior == bhvMario) {
-        u8 playerIndex = obj->oBehParams - 1;
-        if (playerIndex < MAX_PLAYERS) {
-            gMarioObjects[playerIndex] = NULL;
-            gMarioStates[playerIndex].marioObj = NULL;
+    // Clear Mario object pointers. Normally oBehParams - 1 is the player slot,
+    // but unloading an old/restored object must not clear a newer player that
+    // now occupies that slot. Clear only pointers that still own this object.
+    if (obj->behavior == bhvMario && !gameplayGhostUnloaded) {
+        for (s32 i = 0; i < MAX_PLAYERS; i++) {
+            if (gMarioObjects[i] == obj) { gMarioObjects[i] = NULL; }
+            if (gMarioStates[i].marioObj == obj) { gMarioStates[i].marioObj = NULL; }
         }
     }
 
     struct SyncObject* so = sync_object_get(obj->oSyncID);
-    if (so && gNetworkType != NT_NONE) {
+    if (so && gNetworkType != NT_NONE && !gameplayGhostUnloaded) {
         if (so->syncDeathEvent) {
             network_send_object(obj);
         }
@@ -353,6 +363,16 @@ struct Object *allocate_object(struct ObjectNode *objList) {
     return obj;
 }
 
+static bool sRequestNonSyncObject;
+
+void spawn_object_request_non_sync(void) {
+    sRequestNonSyncObject = true;
+}
+
+void spawn_object_cancel_non_sync_request(void) {
+    sRequestNonSyncObject = false;
+}
+
 /**
  * If the object is close to being on the floor, move it to be exactly on the floor.
  */
@@ -390,6 +410,22 @@ struct Object *create_object(const BehaviorScript *bhvScript) {
     struct ObjectNode *objList = &gObjectLists[objListIndex];
     struct Object *obj = allocate_object(objList);
     if (obj == NULL) { return NULL; }
+
+    bool privateObject = sRequestNonSyncObject;
+    if (privateObject) {
+        sRequestNonSyncObject = false;
+        // allocate_object() resets coopFlags. Establish both the synchronization
+        // and clone markers before HOOK_ON_OBJECT_LOAD can inspect or sync it.
+        obj->coopFlags |= COOP_OBJ_FLAG_NON_SYNC | EMU_GHOST_OBJ_CLONE_FLAG;
+        obj->globalPlayerIndex = 0;
+    }
+
+    // Objects created by a clone transition belong to the real local network
+    // client. They are not a new player and never use the clone's array slot
+    // as a network identity.
+    if (!privateObject && emu_ghost_interaction_is_active() && gNetworkPlayerLocal != NULL) {
+        obj->globalPlayerIndex = gNetworkPlayerLocal->globalIndex;
+    }
 
     obj->initBhvCommand = smlua_get_behavior_command(bhvScript);
     obj->curBhvCommand = obj->initBhvCommand;

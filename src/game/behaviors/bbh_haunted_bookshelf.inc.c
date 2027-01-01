@@ -19,7 +19,8 @@ void bhv_haunted_bookshelf_loop(void) {
     // oDistanceToMario is unused by this object.
     // This may have been used for revealing the books when Mario comes near,
     // but in the final game this is done by bhvHauntedBookshelfManager.
-    o->oDistanceToMario = dist_between_objects(o, gMarioObject);
+    struct Object *player = nearest_player_to_object(o);
+    o->oDistanceToMario = player != NULL ? dist_between_objects(o, player) : 20000.0f;
 
     o->oFaceAngleYaw = 0;
 

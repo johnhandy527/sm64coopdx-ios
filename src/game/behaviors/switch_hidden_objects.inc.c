@@ -53,7 +53,7 @@ void hidden_breakable_box_actions(void) {
         cur_obj_become_tangible();
         if (cur_obj_wait_then_blink(360, 20))
             o->oAction = 0;
-        if (cur_obj_was_attacked_or_ground_pounded()) {
+        if (cur_obj_was_attacked_or_ground_pounded_real()) {
             spawn_mist_particles();
             spawn_triangle_break_particles(30, 138, 3.0f, 4);
             o->oAction++;

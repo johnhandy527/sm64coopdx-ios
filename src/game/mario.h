@@ -226,6 +226,7 @@ Updates the background noise and camera modes based on Mario's action. Especiall
 Useful for synchronizing camera behavior and ambient sounds with Mario's state changes
 |descriptionEnd| */
 void update_mario_sound_and_camera(struct MarioState *m);
+void update_mario_health(struct MarioState *m);
 
 /* |description|
 Transitions Mario into ACT_STEEP_JUMP if the floor is too steep, adjusting his forward velocity and orientation accordingly.

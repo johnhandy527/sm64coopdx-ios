@@ -9,7 +9,7 @@ s8 sToxBoxDirectionTable2[] = { 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 2, 5, 1, 5, 1, 5, 
 s8 *sToxBoxDirectionTables[] = { sToxBoxDirectionTable0, sToxBoxDirectionTable1, sToxBoxDirectionTable2 };
 
 void tox_box_shake_screen(void) {
-    if (o && o->oDistanceToMario < 3000.0f)
+    if (o && obj_distance_to_local_player(o) < 3000.0f)
         cur_obj_shake_screen(SHAKE_POS_SMALL);
 }
 

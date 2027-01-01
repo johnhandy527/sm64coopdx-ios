@@ -6,9 +6,11 @@ void bhv_wf_breakable_wall_loop(void) {
         sync_object_init_field(o, o->oBreakableWallForce);
     }
 
+    struct Object *localPlayer = gMarioStates[0].marioObj;
     if (o->oBreakableWallForce || gMarioStates[0].action == ACT_SHOT_FROM_CANNON) {
         cur_obj_become_tangible();
-        if (o->oBreakableWallForce || obj_check_if_collided_with_object(o, gMarioObject)) {
+        if (o->oBreakableWallForce
+                || (localPlayer != NULL && obj_check_if_collided_with_object(o, localPlayer))) {
             if (!o->oBreakableWallForce) {
                 o->oBreakableWallForce = TRUE;
                 network_send_object(o);

@@ -20,7 +20,14 @@ void door_animation_and_reset(s32 sp18) {
 }
 
 u8 door_allow_walk_through(void) {
-    if (gCurrCourseNum != COURSE_NONE && gMarioStates[0].action == ACT_BUBBLED) { return TRUE; }
+    if (gCurrCourseNum != COURSE_NONE) {
+        for (s32 i = 0; i < MAX_PLAYERS; i++) {
+            struct MarioState *m = &gMarioStates[i];
+            if (mario_is_local_interaction(m) && m->action == ACT_BUBBLED) {
+                return TRUE;
+            }
+        }
+    }
     if (o->oAction == 0 || o->oAction > 2) { return FALSE; }
     if (o->oInteractType == INTERACT_WARP_DOOR) { return FALSE; }
 
@@ -33,9 +40,16 @@ u8 door_allow_walk_through(void) {
     s32 max = o->header.gfx.animInfo.curAnim ? (o->header.gfx.animInfo.curAnim->loopEnd - 2) : 1;
     s32 min = max / 4;
 
-    // make non-solid immediately for local actions so the camera doesn't glitch out
-    if (gMarioStates[0].marioObj != NULL && (gMarioStates[0].action == ACT_PULLING_DOOR || gMarioStates[0].action == ACT_PUSHING_DOOR)) {
-        min = 0;
+    // Make non-solid immediately for local actions so the camera doesn't
+    // glitch out. The clone uses the same door animation without owning the
+    // real player's camera event.
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        struct MarioState *m = &gMarioStates[i];
+        if (mario_is_local_interaction(m) && m->marioObj != NULL
+                && (m->action == ACT_PULLING_DOOR || m->action == ACT_PUSHING_DOOR)) {
+            min = 0;
+            break;
+        }
     }
 
     return (cur >= min && cur <= 7 * max / 8);
