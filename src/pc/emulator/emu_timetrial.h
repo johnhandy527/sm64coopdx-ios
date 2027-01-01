@@ -49,6 +49,10 @@ void emu_time_trial_format(char *out, u32 outSize, u32 frames);
 // One line for the HUD, empty when idle.
 void emu_time_trial_status(char *out, u32 outSize);
 
+// Writes a pending best time now. Call on clean shutdown and when the app
+// is about to be suspended (iOS can kill a suspended app without warning).
+void emu_time_trial_flush_now(void);
+
 // Forgets the run and the developer ghost. Called on level and area changes.
 void emu_time_trial_clear(void);
 

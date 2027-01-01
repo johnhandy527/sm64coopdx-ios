@@ -50,6 +50,7 @@
 #include "pc/djui/djui_ctx_display.h"
 #include "pc/djui/djui_fps_display.h"
 #include "pc/emulator/emu_time.h"
+#include "pc/emulator/emu_timetrial.h"
 #include "pc/djui/djui_lua_profiler.h"
 #include "pc/debuglog.h"
 #include "pc/utils/misc.h"
@@ -483,6 +484,8 @@ void audio_shutdown(void) {
 }
 
 void game_deinit(void) {
+    // a best time finished during the star dance is still only in memory
+    emu_time_trial_flush_now();
     if (gGameInited) { configfile_save(configfile_name()); }
     controller_shutdown();
     audio_shutdown();
