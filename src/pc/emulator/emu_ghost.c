@@ -559,16 +559,33 @@ static bool ghost_spawn_info_is_default(const struct MarioState *state, s32 inde
     return state->spawnInfo == NULL || state->spawnInfo == &gPlayerSpawnInfos[index];
 }
 
+static bool ghost_object_is_standard_player_placeholder(s32 index, const struct Object *obj) {
+    if (index <= 0 || index >= MAX_PLAYERS || gNetworkPlayers[index].connected) { return false; }
+    if (obj == NULL || obj->behavior != bhvMario || obj->globalPlayerIndex == 0xFF) { return false; }
+    if ((obj->header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) == 0) { return false; }
+    if (ghost_object_has_marker(obj) || (obj->activeFlags & ACTIVE_FLAG_ACTIVE) != ACTIVE_FLAG_ACTIVE) {
+        return false;
+    }
+    if ((u32)obj->oBehParams != (u32)(index + 1)) { return false; }
+
+    const struct MarioState *state = &gMarioStates[index];
+    if (!ghost_spawn_info_is_default(state, index)) { return false; }
+    const struct Object *arrayObj = gMarioObjects[index];
+    if (arrayObj != NULL && arrayObj != obj) { return false; }
+    if (state->marioObj != NULL && state->marioObj != obj) { return false; }
+    return true;
+}
+
 static bool ghost_slot_has_real_player(s32 index) {
     if (index <= 0 || index >= MAX_PLAYERS || gNetworkPlayers[index].connected) {
         return true;
     }
     const struct MarioState *state = &gMarioStates[index];
     const struct Object *obj = gMarioObjects[index];
-    if (obj != NULL && !ghost_object_is_gameplay_marker(obj)) { return true; }
-    if (state->marioObj != NULL && !ghost_object_is_gameplay_marker(state->marioObj)) {
-        return true;
-    }
+    if (obj != NULL && !ghost_object_is_gameplay_marker(obj)
+            && !ghost_object_is_standard_player_placeholder(index, obj)) { return true; }
+    if (state->marioObj != NULL && !ghost_object_is_gameplay_marker(state->marioObj)
+            && !ghost_object_is_standard_player_placeholder(index, state->marioObj)) { return true; }
     return !ghost_spawn_info_is_default(state, index)
         && state->spawnInfo != &sGhostSpawnInfo;
 }
@@ -580,20 +597,30 @@ static bool ghost_slot_available_at(s32 index) {
 
     struct MarioState *state = &gMarioStates[index];
     struct Object *obj = gMarioObjects[index];
-    if (obj != NULL && !ghost_object_is_gameplay_marker(obj)) { return false; }
+    bool placeholder = obj != NULL
+        ? ghost_object_is_standard_player_placeholder(index, obj)
+        : ghost_object_is_standard_player_placeholder(index, state->marioObj);
+    if (obj != NULL && !ghost_object_is_gameplay_marker(obj) && !placeholder) { return false; }
     if (state->marioObj != NULL) {
         if (obj != NULL && state->marioObj != obj) { return false; }
-        if (!ghost_object_is_gameplay_marker(state->marioObj)) { return false; }
+        if (!ghost_object_is_gameplay_marker(state->marioObj) && !placeholder) { return false; }
     }
     // init_mario_single_from_save_file() gives every slot its default SpawnInfo,
     // including slots with no connected player. That default is not ownership:
     // only a private ghost SpawnInfo or a non-default spawn pointer reserves a
-    // slot. The connected-player and object checks above still protect real
-    // players whose objects are temporarily absent during a restore.
+    // slot. Standard unused player objects are handled separately above.
     if (!ghost_spawn_info_is_default(state, index)
             && state->spawnInfo != &sGhostSpawnInfo) { return false; }
     if (state->spawnInfo == &sGhostSpawnInfo && state->playerIndex != index) { return false; }
     return true;
+}
+
+static bool ghost_slot_has_standard_player_placeholder(s32 index) {
+    if (index <= 0 || index >= MAX_PLAYERS) { return false; }
+    struct Object *obj = gMarioObjects[index];
+    struct Object *stateObj = gMarioStates[index].marioObj;
+    if (obj != NULL && stateObj != NULL && obj != stateObj) { return false; }
+    return ghost_object_is_standard_player_placeholder(index, obj != NULL ? obj : stateObj);
 }
 
 static bool ghost_current_slot_available(void) {
@@ -701,15 +728,30 @@ static void ghost_remove_restored_local_objects(void) {
 static struct Object *ghost_spawn_object(struct EmuGhostInstance *inst) {
     bool gameplay = ghost_instance_is_gameplay(inst);
     if (gameplay && !ghost_player_slot_available()) { return NULL; }
-    if (gameplay && gMarioObjects[emu_ghost_gameplay_player_index()] != NULL
-            && gMarioObjects[emu_ghost_gameplay_player_index()] != inst->obj) {
-        struct Object *old = gMarioObjects[emu_ghost_gameplay_player_index()];
+    s32 slot = emu_ghost_gameplay_player_index();
+    struct Object *old = gameplay ? gMarioObjects[slot] : NULL;
+    struct Object *stateOld = gameplay ? gMarioStates[slot].marioObj : NULL;
+    if (gameplay && stateOld != NULL && stateOld != old && stateOld != inst->obj) {
+        return NULL;
+    }
+    if (gameplay && ghost_slot_has_standard_player_placeholder(slot)) {
+        // Level initialization creates a standard Mario object for every slot,
+        // including slots with no connected player. Retire only that exact
+        // unused placeholder; custom or connected player objects stay protected.
+        if (old == inst->obj || stateOld == inst->obj) { return NULL; }
+        if (old != NULL) { unload_object(old); }
+        if (stateOld != NULL && stateOld != old) { unload_object(stateOld); }
+    } else if (gameplay && old != NULL && old != inst->obj) {
         if (!ghost_object_has_marker(old)) { return NULL; }
         old->activeFlags = ACTIVE_FLAG_DEACTIVATED;
-        gMarioObjects[emu_ghost_gameplay_player_index()] = NULL;
-        if (gMarioStates[emu_ghost_gameplay_player_index()].marioObj == old) {
-            gMarioStates[emu_ghost_gameplay_player_index()].marioObj = NULL;
+        gMarioObjects[slot] = NULL;
+        if (gMarioStates[slot].marioObj == old) {
+            gMarioStates[slot].marioObj = NULL;
         }
+    }
+    if (gameplay && ((gMarioObjects[slot] != NULL && gMarioObjects[slot] != inst->obj)
+            || (gMarioStates[slot].marioObj != NULL && gMarioStates[slot].marioObj != inst->obj))) {
+        return NULL;
     }
 
     const BehaviorScript *behavior = ghost_behavior(inst);
