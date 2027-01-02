@@ -567,9 +567,13 @@ static bool ghost_slot_available_at(s32 index) {
         if (obj != NULL && state->marioObj != obj) { return false; }
         if (!ghost_object_is_gameplay_marker(state->marioObj)) { return false; }
     }
-    // A real player can have spawn data while its object is temporarily absent
-    // during a restore. Never overwrite that state with the clone.
-    if (state->spawnInfo != NULL && state->spawnInfo != &sGhostSpawnInfo) { return false; }
+    // init_mario_single_from_save_file() gives every slot its default SpawnInfo,
+    // including slots with no connected player. That default is not ownership:
+    // only a private ghost SpawnInfo or a non-default spawn pointer reserves a
+    // slot. The connected-player and object checks above still protect real
+    // players whose objects are temporarily absent during a restore.
+    if (state->spawnInfo != NULL && state->spawnInfo != &sGhostSpawnInfo
+            && state->spawnInfo != &gPlayerSpawnInfos[index]) { return false; }
     if (state->spawnInfo == &sGhostSpawnInfo && state->playerIndex != index) { return false; }
     return true;
 }
