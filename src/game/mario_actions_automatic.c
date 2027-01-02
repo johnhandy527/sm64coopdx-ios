@@ -24,6 +24,7 @@
 #include "pc/configfile.h"
 #include "pc/network/network.h"
 #include "pc/lua/smlua.h"
+#include "pc/emulator/emu_ghost.h"
 
 #define POLE_NONE          0
 #define POLE_TOUCHED_FLOOR 1
@@ -1197,7 +1198,10 @@ s32 mario_execute_automatic_action(struct MarioState *m) {
 
     m->quicksandDepth = 0.0f;
 
-    if (!smlua_call_action_hook(ACTION_HOOK_EVERY_FRAME, m, &cancel)) {
+    // The gameplay clone runs built-in interaction actions without allowing a
+    // mod action hook to replace or cancel their private response.
+    if (emu_ghost_is_gameplay_state(m)
+            || !smlua_call_action_hook(ACTION_HOOK_EVERY_FRAME, m, &cancel)) {
         /* clang-format off */
         switch (m->action) {
             case ACT_HOLDING_POLE:           cancel = act_holding_pole(m);           break;

@@ -1860,10 +1860,9 @@ u32 interact_igloo_barrier(struct MarioState *m, UNUSED u32 interactType, struct
 
 u32 interact_tornado(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
-    if (emu_ghost_is_gameplay_state(m)) {
-        push_mario_out_of_object(m, o, 2.0f);
-        return FALSE;
-    }
+    // The clone gets its own tornado action and object reference. The status
+    // write below remains real-player-only, so the shared tornado is not
+    // consumed or taken over by the replay.
     struct Object *marioObj = m->marioObj;
     bool gameplayGhost = emu_ghost_is_gameplay_state(m);
 
@@ -1890,10 +1889,8 @@ u32 interact_tornado(struct MarioState *m, UNUSED u32 interactType, struct Objec
 
 u32 interact_whirlpool(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
-    if (emu_ghost_is_gameplay_state(m)) {
-        push_mario_out_of_object(m, o, 2.0f);
-        return FALSE;
-    }
+    // Whirlpool motion is local to the clone; only real players consume the
+    // shared object's interaction status.
     struct Object *marioObj = m->marioObj;
     bool gameplayGhost = emu_ghost_is_gameplay_state(m);
 
@@ -1918,10 +1915,8 @@ u32 interact_whirlpool(struct MarioState *m, UNUSED u32 interactType, struct Obj
 
 u32 interact_strong_wind(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
-    if (emu_ghost_is_gameplay_state(m)) {
-        push_mario_out_of_object(m, o, 2.0f);
-        return FALSE;
-    }
+    // Apply the wind impulse to the clone without marking the shared wind
+    // object as interacted or transferring its ownership.
     UNUSED struct Object *marioObj = m->marioObj;
     bool gameplayGhost = emu_ghost_is_gameplay_state(m);
 
@@ -2380,10 +2375,9 @@ u32 check_object_grab_mario(struct MarioState *m, UNUSED u32 interactType, struc
 u32 interact_pole(struct MarioState *m, UNUSED u32 interactType, struct Object *o) {
     if (!m || !o) { return FALSE; }
     if (!mario_is_local_interaction(m)) { return FALSE; }
-    if (emu_ghost_is_gameplay_state(m)) {
-        push_mario_out_of_object(m, o, 2.0f);
-        return FALSE;
-    }
+    // Pole state is private to the clone's MarioState/Object. Unlike doors,
+    // cannons, and hoots, this handler does not write shared interaction or
+    // progression state, so the recorded clone can use it too.
     s32 actionId = m->action & ACT_ID_MASK;
     if (actionId >= 0x080 && actionId < 0x0A0) {
         if (!(m->prevAction & ACT_FLAG_ON_POLE) || m->usedObj != o) {
@@ -2524,8 +2518,10 @@ u32 interact_cap(struct MarioState *m, UNUSED u32 interactType, struct Object *o
 
         if (!gameplayGhost) {
             play_mario_interaction_sound(m, SOUND_MENU_STAR_SOUND);
-            play_character_sound(m, CHAR_SOUND_HERE_WE_GO);
         }
+        // The clone gets its own character voice, but cap music and shared
+        // progression remain owned by the real player.
+        play_character_sound(m, CHAR_SOUND_HERE_WE_GO);
 
         if (mario_is_local_player(m) && capMusic != 0) { play_cap_music(capMusic); }
         if (!gameplayGhost) { network_send_collect_item(o); }
@@ -2553,6 +2549,13 @@ u32 interact_grabbable(struct MarioState *m, u32 interactType, struct Object *o)
             bounce_back_from_attack(m, interaction);
             return FALSE;
         }
+    }
+
+    // Kickable objects are attacks, not a second route into object grabbing.
+    // The ordinary grab transition below remains real-player-only.
+    if (emu_ghost_is_gameplay_state(m)) {
+        push_mario_out_of_object(m, o, 2.0f);
+        return FALSE;
     }
 
     if ((o->oInteractionSubtype & INT_SUBTYPE_GRABS_MARIO)) {

@@ -15,6 +15,10 @@
 #include "game/mario_misc.h"
 #include "game/interaction.h"
 #include "game/mario.h"
+#include "game/mario_actions_automatic.h"
+#include "game/mario_actions_airborne.h"
+#include "game/mario_actions_moving.h"
+#include "game/mario_actions_submerged.h"
 #include "game/object_list_processor.h"
 #include "game/spawn_object.h"
 
@@ -61,6 +65,7 @@ struct EmuGhostInstance {
     // survive. It never owns a NetworkPlayer entry.
     s32 gameplayPlayerIndex;
     Vec3f gameplayPos;
+    Vec3f gameplayFramePos;
     bool gameplayInitialized;
     u32 gameplayAction;
     u32 gameplayActionTimer;
@@ -102,10 +107,10 @@ static struct MarioAnimation sGhostAnimation;
 // Ghost colours are object-scoped without changing any NetworkPlayer palette.
 // Keeping these separate from the player palette is important: ghosts use
 // Mario's shared geo graph and can be visible in the same frame.
-static const struct PlayerPalette sDevGhostPalette =
+static const struct PlayerPalette sGoldGhostPalette =
 //  Overalls   Shirt      Gloves     Shoes      Hair       Skin       Cap        Emblem
-{ { { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 },
-    { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 } } };
+{ { { 0xff, 0xd7, 0x00 }, { 0xff, 0xd7, 0x00 }, { 0xff, 0xd7, 0x00 }, { 0xff, 0xd7, 0x00 },
+    { 0xff, 0xd7, 0x00 }, { 0xff, 0xd7, 0x00 }, { 0xff, 0xd7, 0x00 }, { 0xff, 0xd7, 0x00 } } };
 
 static const struct PlayerPalette sGreenGhostPalette =
 //  Overalls   Shirt      Gloves     Shoes      Hair       Skin       Cap        Emblem
@@ -214,6 +219,8 @@ static void ghost_capture_frame(struct EmuGhostFrame *frame) {
     struct MarioBodyState *body = ghost_live_body_state();
     if (body != NULL) { frame->body = *body; }
 
+    vec3f_copy(frame->vel, m->vel);
+    frame->forwardVel  = m->forwardVel;
     frame->action      = m->action;
     frame->flags       = m->flags;
     frame->cap         = m->cap;
@@ -798,11 +805,93 @@ static struct Object *ghost_spawn_object(struct EmuGhostInstance *inst) {
     return obj;
 }
 
+static bool ghost_interaction_action_has_absolute_position(u32 action) {
+    switch (action) {
+        case ACT_GRAB_POLE_SLOW:
+        case ACT_GRAB_POLE_FAST:
+        case ACT_HOLDING_POLE:
+        case ACT_TORNADO_TWIRLING:
+        case ACT_CAUGHT_IN_WHIRLPOOL:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool ghost_interaction_action_supported(u32 action) {
+    switch (action) {
+        case ACT_GRAB_POLE_SLOW:
+        case ACT_GRAB_POLE_FAST:
+        case ACT_HOLDING_POLE:
+        case ACT_TORNADO_TWIRLING:
+        case ACT_TWIRLING:
+        case ACT_GETTING_BLOWN:
+        case ACT_FREEFALL:
+        case ACT_SOFT_BONK:
+        case ACT_BACKWARD_AIR_KB:
+        case ACT_FORWARD_AIR_KB:
+        case ACT_HARD_FORWARD_AIR_KB:
+        case ACT_HARD_BACKWARD_AIR_KB:
+        case ACT_BACKWARD_WATER_KB:
+        case ACT_FORWARD_WATER_KB:
+        case ACT_CAUGHT_IN_WHIRLPOOL:
+        case ACT_HARD_BACKWARD_GROUND_KB:
+        case ACT_HARD_FORWARD_GROUND_KB:
+        case ACT_BACKWARD_GROUND_KB:
+        case ACT_FORWARD_GROUND_KB:
+        case ACT_SOFT_BACKWARD_GROUND_KB:
+        case ACT_SOFT_FORWARD_GROUND_KB:
+            return true;
+        default:
+            return false;
+    }
+}
+
 static void ghost_gameplay_update(void) {
-    // Gameplay contacts are processed after every object has updated. Running
-    // them here would let the clone consume a shared pickup before the real
-    // player gets the same frame's interaction, and would let a handler's
-    // status changes drive another object later in this update.
+    // Contacts are processed after every object has updated. Only the built-in
+    // action which a contact started runs here; recorded actions remain poses.
+    // This supplies the motion used by pole, tornado, whirlpool, wind and
+    // knockback handlers without running a second networked Mario route.
+    struct MarioState *m = emu_ghost_gameplay_state();
+    if (m == NULL || sLocal.gameplayActionTimer == 0
+            || m->action != sLocal.gameplayAction
+            || !ghost_interaction_action_supported(m->action)) {
+        return;
+    }
+
+    emu_ghost_begin_interaction();
+    switch (m->action & ACT_GROUP_MASK) {
+        case ACT_GROUP_AUTOMATIC:
+            mario_execute_automatic_action(m);
+            break;
+        case ACT_GROUP_AIRBORNE:
+            mario_execute_airborne_action(m);
+            break;
+        case ACT_GROUP_MOVING:
+            mario_execute_moving_action(m);
+            break;
+        case ACT_GROUP_SUBMERGED:
+            mario_execute_submerged_action(m);
+            break;
+        default:
+            break;
+    }
+    emu_ghost_end_interaction();
+
+    if (m->action != sLocal.gameplayAction) {
+        sLocal.gameplayAction = m->action;
+        if (!ghost_interaction_action_supported(m->action)) {
+            // The built-in interaction has finished or entered an unrelated
+            // action. Let the next sync restore the recording immediately.
+            sLocal.gameplayActionTimer = 0;
+        }
+    }
+    if (sLocal.obj != NULL) {
+        sLocal.obj->oPosX = m->pos[0];
+        sLocal.obj->oPosY = m->pos[1];
+        sLocal.obj->oPosZ = m->pos[2];
+        vec3f_copy(sLocal.obj->header.gfx.pos, m->pos);
+    }
 }
 
 // Mario's own geo graph, shared the same way the mirror room shares it.
@@ -1081,6 +1170,7 @@ static void ghost_reset_gameplay(struct EmuGhostInstance *inst) {
     inst->gameplayRecordedAction = 0;
     inst->gameplayRespawnPending = false;
     vec3f_zero(inst->gameplayPos);
+    vec3f_zero(inst->gameplayFramePos);
 }
 
 void emu_ghost_get_playback_state(bool *playing, bool *green, u32 *nextFrame) {
@@ -1126,6 +1216,7 @@ static void ghost_stop_local_playback(void) {
     sLocal.gameplayRecordedAction = 0;
     sLocal.gameplayRespawnPending = false;
     vec3f_zero(sLocal.gameplayPos);
+    vec3f_zero(sLocal.gameplayFramePos);
 }
 
 void emu_ghost_on_state_restored(void) {
@@ -1229,6 +1320,7 @@ void emu_ghost_on_state_restored(void) {
         sLocal.gameplayActionTimer = 0;
         sLocal.gameplayRespawnPending = false;
         vec3f_copy(sLocal.gameplayPos, restoredState->pos);
+        vec3f_copy(sLocal.gameplayFramePos, restoredState->pos);
         return;
     }
 
@@ -1308,6 +1400,51 @@ bool emu_ghost_on_object_unloaded(struct Object *obj) {
     return true;
 }
 
+// Recorded actions are replayed as poses rather than running the full Mario
+// action loop, so their normal action audio never runs. Give the gameplay clone
+// a small set of voice cues at the same action boundaries instead of replaying
+// audio from the recording or running the live player's action audio. Whitelisted
+// interaction actions still execute their built-in motion in the custom update.
+static void ghost_play_recorded_action_voice(struct MarioState *m, u32 action) {
+    enum CharacterSound sound;
+    switch (action) {
+        case ACT_JUMP:
+        case ACT_DOUBLE_JUMP:
+        case ACT_LONG_JUMP:
+        case ACT_BACKFLIP:
+        case ACT_STEEP_JUMP:
+        case ACT_WALL_KICK_AIR:
+        case ACT_SIDE_FLIP:
+        case ACT_WATER_JUMP:
+        case ACT_HOLD_JUMP:
+        case ACT_TOP_OF_POLE_JUMP:
+            sound = CHAR_SOUND_YAH_WAH_HOO;
+            break;
+        case ACT_TRIPLE_JUMP:
+        case ACT_FLYING:
+        case ACT_TWIRLING:
+            sound = CHAR_SOUND_YAHOO_WAHA_YIPPEE;
+            break;
+        case ACT_FLYING_TRIPLE_JUMP:
+            sound = CHAR_SOUND_YAHOO;
+            break;
+        case ACT_GROUND_POUND:
+            sound = CHAR_SOUND_GROUND_POUND_WAH;
+            break;
+        case ACT_PUNCHING:
+        case ACT_MOVE_PUNCHING:
+            sound = CHAR_SOUND_PUNCH_YAH;
+            break;
+        case ACT_JUMP_KICK:
+        case ACT_SLIDE_KICK:
+            sound = CHAR_SOUND_PUNCH_WAH;
+            break;
+        default:
+            return;
+    }
+    play_character_sound(m, sound);
+}
+
 static bool ghost_sync_gameplay(struct EmuGhostInstance *inst, struct EmuGhostFrame *frame) {
     if (inst != &sLocal || !inst->green || !inst->playing || inst->obj == NULL) { return false; }
 
@@ -1349,26 +1486,33 @@ static bool ghost_sync_gameplay(struct EmuGhostInstance *inst, struct EmuGhostFr
         // invulnerability grant for the clone's new gameplay life.
         m->invincTimer = 0;
         vec3f_copy(inst->gameplayPos, frame->pos);
+        vec3f_copy(inst->gameplayFramePos, frame->pos);
         inst->gameplayInitialized = true;
     }
 
-    Vec3f delta = { 0.0f, 0.0f, 0.0f };
-    if (!firstFrame) {
-        // Interactions and platform displacement run between recorded frames.
-        // Carry that offset onto the next recorded pose instead of losing it.
-        delta[0] = m->pos[0] - inst->gameplayPos[0];
-        delta[1] = m->pos[1] - inst->gameplayPos[1];
-        delta[2] = m->pos[2] - inst->gameplayPos[2];
+    u32 previousRecordedAction = inst->gameplayRecordedAction;
+    u32 action = frame->action;
+    bool interactionAction = !firstFrame && inst->gameplayActionTimer > 0;
+    bool endingInteraction = !firstFrame && !interactionAction && inst->gameplayAction != 0;
+    bool absoluteInteraction = interactionAction
+        && ghost_interaction_action_has_absolute_position(m->action);
+
+    Vec3f pos;
+    if (firstFrame || endingInteraction) {
+        // The recorded route takes over as soon as the local action expires.
+        vec3f_copy(pos, frame->pos);
+    } else if (absoluteInteraction) {
+        // Pole, tornado and whirlpool actions compute a world-space position.
+        vec3f_copy(pos, m->pos);
+    } else {
+        // Preserve the offset from the previous recorded pose and add any
+        // relative movement since then. This also carries platform displacement.
+        for (s32 axis = 0; axis < 3; axis++) {
+            pos[axis] = frame->pos[axis] + m->pos[axis] - inst->gameplayFramePos[axis];
+        }
     }
-    Vec3f pos = {
-        frame->pos[0] + delta[0],
-        frame->pos[1] + delta[1],
-        frame->pos[2] + delta[2],
-    };
-    // Start with the recorded pose on every frame, then apply only the
-    // interaction/platform displacement accumulated since the last sync.
-    // This keeps animation and torso collision data in the same coordinate
-    // space as the gameplay position instead of freezing the first body pose.
+    // Keep animation and torso collision data in the same coordinate space as
+    // the gameplay position instead of freezing the first body pose.
     *gameplayBody = frame->body;
     gameplayBody->mirrorMario = false;
     f32 bodyOffset[3] = {
@@ -1380,15 +1524,25 @@ static bool ghost_sync_gameplay(struct EmuGhostInstance *inst, struct EmuGhostFr
         gameplayBody->torsoPos[axis] += bodyOffset[axis];
         gameplayBody->heldObjLastPosition[axis] += bodyOffset[axis];
     }
+    vec3f_copy(inst->gameplayFramePos, frame->pos);
     vec3f_copy(inst->gameplayPos, pos);
     vec3f_copy(m->pos, pos);
 
-    u32 action = frame->action;
-    bool interactionAction = !firstFrame && inst->gameplayActionTimer > 0;
-    bool endingInteraction = !firstFrame && !interactionAction
-        && inst->gameplayAction != 0 && m->action == inst->gameplayAction;
+    // Attack and hazard handlers use motion as well as position and action.
+    // Restore the recorded values on ordinary playback frames, while leaving
+    // the velocity produced by a local knockback or interaction in place for
+    // the duration of that interaction action.
+    if (firstFrame || !interactionAction) {
+        vec3f_copy(m->vel, frame->vel);
+        m->forwardVel = frame->forwardVel;
+    }
+
     if (interactionAction) {
-        action = inst->gameplayAction;
+        // The custom gameplay update and contact handlers may have advanced the
+        // built-in action (for example tornado -> twirling). Keep that current
+        // action instead of restoring the action which started the interaction.
+        action = m->action;
+        inst->gameplayAction = action;
         inst->gameplayActionTimer--;
         // set_mario_action() initialized actionArg/actionState/actionTimer for
         // the interaction. Keep them while this local action is active.
@@ -1396,6 +1550,7 @@ static bool ghost_sync_gameplay(struct EmuGhostInstance *inst, struct EmuGhostFr
         m->actionArg = 0;
         m->actionState = 0;
         m->actionTimer = 0;
+        if (endingInteraction) { inst->gameplayAction = 0; }
     }
     m->prevAction = m->action;
     m->action = action;
@@ -1421,11 +1576,16 @@ static bool ghost_sync_gameplay(struct EmuGhostInstance *inst, struct EmuGhostFr
     m->area = gCurrentArea;
     m->character = real->character;
     m->animation = real->animation;
+    if (!firstFrame && !interactionAction && previousRecordedAction != frame->action) {
+        ghost_play_recorded_action_voice(m, frame->action);
+    }
     m->collidedObjInteractTypes = inst->obj->collidedObjInteractTypes;
     m->waterLevel = real->waterLevel;
     m->wall = NULL;
     m->ceil = NULL;
-    vec3s_copy(m->faceAngle, frame->angle);
+    if (firstFrame || !interactionAction) {
+        vec3s_copy(m->faceAngle, frame->angle);
+    }
 
     struct Surface *floor = NULL;
     m->floorHeight = find_floor(pos[0], pos[1], pos[2], &floor);
@@ -1475,12 +1635,12 @@ static void ghost_apply_frame(struct EmuGhostInstance *inst, struct EmuGhostFram
     obj->activeFlags = ACTIVE_FLAG_ACTIVE | ACTIVE_FLAG_UNK8;
     obj->oDrawingDistance = EMU_GHOST_DRAW_DIST;
 
-    // Body state used by the geo callbacks, drawn translucent so the ghost
-    // cannot be mistaken for a real Mario. Gameplay objects share slot 1 with
-    // collisions and AI; visual-only objects retain private copies.
+    // Body state used by the geo callbacks. The gameplay clone is solid and
+    // opaque, matching its collision and AI interactions. Visual-only ghosts
+    // stay translucent so they cannot be mistaken for real players.
     if (ghost_instance_is_gameplay(inst)) {
         inst->body = gBodyStates[emu_ghost_gameplay_player_index()];
-        inst->body.modelState = 0x100 | EMU_GHOST_ALPHA;
+        inst->body.modelState &= ~0x100;
         gBodyStates[emu_ghost_gameplay_player_index()].modelState = inst->body.modelState;
         inst->mario = gMarioStates[emu_ghost_gameplay_player_index()];
         inst->mario.marioBodyState = &gBodyStates[emu_ghost_gameplay_player_index()];
@@ -1810,6 +1970,7 @@ void emu_ghost_process_interactions(void) {
     struct Object *savedCurrentObject = gCurrentObject;
     gCurrentObject = obj;
     m->collidedObjInteractTypes = obj->collidedObjInteractTypes;
+    u32 actionBeforeInteractions = m->action;
     emu_ghost_begin_interaction();
     mario_process_ghost_interactions(m);
     emu_ghost_end_interaction();
@@ -1824,8 +1985,8 @@ void emu_ghost_process_interactions(void) {
     vec3f_copy(obj->header.gfx.pos, m->pos);
 
     // Mario normally applies these counters while executing his action. The
-    // replay does not execute that action, so run the same health update once
-    // from the clone's native behavior instead of duplicating counter logic.
+    // replay does not run the full action loop, so run the same health update
+    // once from the clone's native behavior instead of duplicating counter logic.
     update_mario_health(m);
     if (m->health <= 0) {
         ghost_restart_after_death();
@@ -1833,19 +1994,29 @@ void emu_ghost_process_interactions(void) {
         return;
     }
 
-    // Keep a knockback or other interaction action alive for a few playback
-    // frames instead of immediately replacing it with the next recorded pose.
-    if (m->action != sLocal.gameplayRecordedAction
-        && (sLocal.gameplayActionTimer == 0 || m->action != sLocal.gameplayAction)) {
+    // Start or extend an interaction only when a contact actually changes the
+    // action. A held action must be allowed to expire instead of restarting
+    // itself every frame merely because it differs from the recorded pose.
+    bool actionChangedByContact = m->action != actionBeforeInteractions;
+    if (actionChangedByContact && m->action == sLocal.gameplayRecordedAction) {
+        // Keep the old action identifier until the next sync so it can clear
+        // the interaction offset and restore the recorded pose cleanly.
+        sLocal.gameplayActionTimer = 0;
+    } else if (actionChangedByContact && m->action != sLocal.gameplayRecordedAction) {
+        if (sLocal.gameplayActionTimer == 0 || m->action != sLocal.gameplayAction) {
+            sLocal.gameplayActionTimer = 30;
+        }
         sLocal.gameplayAction = m->action;
-        sLocal.gameplayActionTimer = 30;
+    } else if (sLocal.gameplayActionTimer > 0 && m->action != sLocal.gameplayAction) {
+        // The custom action update may have advanced to a supported follow-up.
+        sLocal.gameplayAction = m->action;
     }
     gCurrentObject = savedCurrentObject;
 }
 
 const struct PlayerPalette *emu_ghost_player_palette_for(struct Object *obj) {
     struct EmuGhostInstance *inst = ghost_instance_for(obj);
-    if (inst == &sDev) { return &sDevGhostPalette; }
+    if (inst == &sDev) { return &sGoldGhostPalette; }
     if (inst == &sLocal && sLocal.green) { return &sGreenGhostPalette; }
     return NULL;
 }

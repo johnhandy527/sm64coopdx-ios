@@ -10,9 +10,9 @@
 // ghosts ship in, so a three minute run has to be a few tens of kilobytes rather
 // than a megabyte.
 //
-//   48 byte header  "SGHO" magic, version, level / area / act, frame count,
+//   64 byte header  "SGHO" magic, version, level / area / act, frame count,
 //                   run length, author tag, checksum
-//   12 byte frames  position as s16 at 1/4 unit precision, yaw, animation id,
+//   16 byte frames  position as s16 at 1/4 unit precision, yaw, animation id,
 //                   animation frame, flags
 //
 // Loading expands the frames back into struct EmuGhostFrame, resolving the

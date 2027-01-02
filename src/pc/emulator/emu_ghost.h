@@ -46,6 +46,12 @@ struct EmuGhostFrame {
     Vec3f scale;
     struct AnimInfo animInfo;
     struct MarioBodyState body;
+    // Interaction-only motion metadata. These fields are captured for the
+    // in-memory Record Ghost take so attack/hazard handlers see the same
+    // vertical and forward speed as the recorded player. The compact .ghost
+    // file format remains a visual-only track and does not serialize them.
+    Vec3f vel;
+    f32 forwardVel;
     u32 action;
     u32 flags;
     u32 cap;
@@ -168,7 +174,7 @@ struct MarioBodyState *emu_ghost_body_state_for(struct Object *obj);
 struct MarioState *emu_ghost_mario_state_for(struct Object *obj);
 
 // Palette for a ghost being rendered. A Blinx clone is green and the developer
-// ghost is red; NULL means that the normal player palette should be used. This
+// ghost is gold; NULL means that the normal player palette should be used. This
 // is object-scoped so the live player and the other ghost are not recolored.
 const struct PlayerPalette *emu_ghost_player_palette_for(struct Object *obj);
 

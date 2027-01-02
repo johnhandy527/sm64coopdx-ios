@@ -11,7 +11,7 @@ default), or with the `key_time_trial` binding.
 **Time Control → Settings → Race Dev Ghost** (F13 by default, or the
 `key_time_race` binding) starts a separate, casual race against the same disk or
 built-in developer ghost. It loads and plays the ghost
-immediately, draws it translucent red, and loops it until you press **Stop Race
+immediately, draws it translucent gold, and loops it until you press **Stop Race
 Dev Ghost** or leave the course. It does not arm a timer, record your run, submit
 a best time, or finish when you collect a star. The HUD shows the ghost playback
 position as `RACE frame/count`, not a time-trial clock.
@@ -105,7 +105,7 @@ still works — it times you, stores your best and records your run.
 |------|---------|
 | `src/pc/emulator/emu_timetrial.c` | run state machine, timer, best times, pace delta |
 | `src/pc/emulator/emu_dev_race.c` | standalone casual race lifecycle and HUD status |
-| `src/pc/emulator/emu_ghost.c` | the two ghost instances (local + developer), objects, and the developer ghost's red palette |
+| `src/pc/emulator/emu_ghost.c` | the two ghost instances (local + developer), objects, and the developer ghost's gold palette |
 | `src/pc/emulator/emu_ghost_file.c` | `.ghost` read/write and animation resolution |
 | `src/pc/emulator/emu_dev_ghosts.c` | disk/binary lookup, generated table, saving a run |
 | `tools/ghost_pack.py` | pack and inspect ghost files |
@@ -121,9 +121,10 @@ still works — it times you, stores your best and records your run.
   private; it does not own network synchronization or the real player's save
   state. Shared doors, warps, cannons, hoots, and dialog/cutscene transitions
   remain real-player-owned, with physical separation for clone contact. Clone-
-  local combat handlers are limited to explicitly private reactions; ride/grab/
-  pole state is not borrowed from the shared object pool, and unloaded collision
-  entries are removed immediately.
+  local combat and environmental handlers use private reactions, including
+  pole/tornado/whirlpool/wind motion and knockback; ride/grab ownership is not
+  borrowed from the shared object pool, and unloaded collision entries are
+  removed immediately.
 * **Time trial and casual races are single player.** They refuse to start while
   a network session is active, the same rule the rest of the time controls use.
 * **The run ends on a star, not on a level exit.** Course exit / castle star

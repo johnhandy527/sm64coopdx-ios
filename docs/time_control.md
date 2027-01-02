@@ -39,7 +39,7 @@ The panel gives you one button per action:
 | Step One Frame | freezes the world and advances exactly one frame |
 | Record Ghost Clone | records for the configured Ghost Length, then automatically rewinds to the start and plays a green ghost clone |
 | Ghost On / Off | shows or hides the ghost |
-| Settings → Race Dev Ghost | starts or stops a casual race against the course's red developer ghost, without a timer or best-time submission |
+| Settings → Race Dev Ghost | starts or stops a casual race against the course's gold developer ghost, without a timer or best-time submission |
 | Settings | slot, speeds, rewind budget, snapshot rate, ghost length, HUD indicator, hotkeys |
 
 `Settings -> Hotkeys` lets you bind each action to a keyboard key or a controller
@@ -167,13 +167,15 @@ history is dropped instead of being applied to the wrong geometry.
    even when that ring has no entry for it. The object pool and its list roots
    are restored together, and the old local ghost is removed from the restored
    pool.
-3. **Clone:** play the recorded route as a translucent **green ghost clone**.
-   It loops, so you can race the route you just took. `Ghost On / Off` shows or
-   hides the clone; starting another take replaces it.
+3. **Clone:** play the recorded route as an opaque **green ghost clone**.
+   It loops, so you can race the route you just took. The clone uses the active
+   character's voice for common recorded jumps, attacks, and ground pounds, as
+   well as its interaction reactions. `Ghost On / Off` shows or hides the clone;
+   starting another take replaces it.
 
 The temporary invulnerability ends with the rewind. Time trial uses its separate
 limited-frame recording API and does not perform this rewind or green recoloring;
-the developer ghost used by time trial and casual races remains red.
+the developer ghost used by time trial and casual races remains gold.
 
 ### What a frame holds
 
@@ -182,16 +184,18 @@ struct EmuGhostFrame {
     Vec3f pos; Vec3s angle; Vec3f scale;   // Mario's object node transform
     struct AnimInfo animInfo;              // animation id, frame, accelerator
     struct MarioBodyState body;            // cap, eyes, hands, wings, shading
+    Vec3f vel; f32 forwardVel;             // interaction motion (memory only)
     u32 action; u32 flags; u32 cap;
     s16 capTimer; s16 invincTimer;
 };
 ```
 
 Frames are captured once per game iteration, right after the world update, so a
-frame always matches what was just drawn. A frame is 568 bytes, so a 3 minute
-ghost costs about 3 MB of RAM (10 minutes, the maximum, is about 10 MB); the
-whole buffer is allocated when recording starts so a long take never hitches on a
-realloc.
+frame always matches what was just drawn. The in-memory frame is 584 bytes,
+including the velocity needed by interaction handlers, so a 3 minute ghost costs
+about 3.2 MB of RAM (10 minutes, the maximum, is about 10.5 MB); the whole buffer
+is allocated when recording starts so a long take never hitches on a realloc.
+The compact `.ghost` file format is unchanged and remains a visual-only track.
 
 ### How the ghost is drawn
 
@@ -206,11 +210,12 @@ transform:
 * `geo_get_body_state()` and `geo_get_mario_state()` in `mario_misc.c` are
   redirected to the ghost's own body/mario state while the ghost is being drawn,
   which is what drives the cap, eyes, hands, wings, punch scaling and shading;
-* `modelState` is forced to `0x100 | 0x98`, which puts the model on the
-  transparent layer at ~60% alpha, so the ghost reads as a ghost and never looks
-  like a real player.
+* Visual-only ghosts have `modelState` forced to `0x100 | 0x98`, which puts the
+  model on the transparent layer at ~60% alpha. The gameplay clone clears only
+  the transparency bit, making it opaque while retaining its green palette and
+  other body effects.
 * A Blinx-recorded local clone uses an object-scoped green palette in the Mario
-  colour callbacks. The developer ghost uses an object-scoped red palette. The
+  colour callbacks. The developer ghost uses an object-scoped gold palette. The
   live player and an ordinary time-trial/local ghost keep their normal palettes,
   even when multiple ghosts are visible together.
 
@@ -230,13 +235,18 @@ Doors, warps, cannons, hoots, and dialog/cutscene entrances retain real-player
 ownership; clone contact with those objects provides physical separation rather
 than starting a shared transition. Only explicitly clone-local handlers run in
 the direct dispatcher; shared transitions, progression, grabs/rides, and other
-persistent object state use the physical fallback instead. A hazard which hurts
-the clone can produce a private combat/knockback reaction, but never writes
-`WAS_ATTACKED`, loot, death, or shared interaction status. Collision references
-are removed when an object unloads so a later replay frame cannot dispatch
-through a stale slot.
+persistent object state use the physical fallback instead. The clone can attack
+and damage enemies, collect private pickups, and use poles, tornadoes,
+whirlpools, and strong wind. Their built-in action update supplies local motion
+while the shared object's interaction status remains untouched. A hazard which
+hurts the clone can produce a private combat/knockback reaction, but never
+writes `WAS_ATTACKED`, loot, death, or shared interaction status. Collision
+references are removed when an object unloads so a later replay frame cannot
+dispatch through a stale slot.
 The clone does not send network updates or advance the real player's save file,
-time trial, camera, dialog or warp progression.
+time trial, camera, dialog or warp progression. In-memory playback also restores
+recorded vertical and forward velocity so stomps, ground pounds, and fast attacks
+use the recorded motion; an active interaction keeps its local knockback velocity.
 
 Known cosmetic gap: the torso/head tilt nodes still look up the body state by
 player index rather than through the accessor, so those details follow the live
