@@ -555,6 +555,10 @@ static bool ghost_object_is_gameplay_marker(const struct Object *obj) {
         && obj->oBehParams > 1 && obj->oBehParams <= MAX_PLAYERS;
 }
 
+static bool ghost_spawn_info_is_default(const struct MarioState *state, s32 index) {
+    return state->spawnInfo == NULL || state->spawnInfo == &gPlayerSpawnInfos[index];
+}
+
 static bool ghost_slot_available_at(s32 index) {
     if (index <= 0 || index >= MAX_PLAYERS || gNetworkPlayers[index].connected) {
         return false;
@@ -572,8 +576,8 @@ static bool ghost_slot_available_at(s32 index) {
     // only a private ghost SpawnInfo or a non-default spawn pointer reserves a
     // slot. The connected-player and object checks above still protect real
     // players whose objects are temporarily absent during a restore.
-    if (state->spawnInfo != NULL && state->spawnInfo != &sGhostSpawnInfo
-            && state->spawnInfo != &gPlayerSpawnInfos[index]) { return false; }
+    if (!ghost_spawn_info_is_default(state, index)
+            && state->spawnInfo != &sGhostSpawnInfo) { return false; }
     if (state->spawnInfo == &sGhostSpawnInfo && state->playerIndex != index) { return false; }
     return true;
 }
@@ -1109,9 +1113,10 @@ void emu_ghost_on_state_restored(void) {
     // behavior parameter happens to name that player's slot.
     for (s32 slot = 1; slot < MAX_PLAYERS; slot++) {
         struct MarioState *state = &gMarioStates[slot];
+        bool defaultSpawn = ghost_spawn_info_is_default(state, slot);
         if (gMarioObjects[slot] == restored) {
             if (gNetworkPlayers[slot].connected
-                    || (state->spawnInfo != NULL && state->spawnInfo != &sGhostSpawnInfo)) {
+                    || (!defaultSpawn && state->spawnInfo != &sGhostSpawnInfo)) {
                 ghost_stop_local_playback();
                 return;
             }
@@ -1121,7 +1126,8 @@ void emu_ghost_on_state_restored(void) {
                 restoredState = state;
             }
         }
-        if (state->marioObj == restored && state->spawnInfo != &sGhostSpawnInfo) {
+        if (state->marioObj == restored && state->spawnInfo != &sGhostSpawnInfo
+                && (gNetworkPlayers[slot].connected || !defaultSpawn)) {
             ghost_stop_local_playback();
             return;
         }
