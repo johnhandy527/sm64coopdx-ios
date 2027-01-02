@@ -731,14 +731,15 @@ static struct Object *ghost_spawn_object(struct EmuGhostInstance *inst) {
     s32 slot = emu_ghost_gameplay_player_index();
     struct Object *old = gameplay ? gMarioObjects[slot] : NULL;
     struct Object *stateOld = gameplay ? gMarioStates[slot].marioObj : NULL;
-    if (gameplay && stateOld != NULL && stateOld != old && stateOld != inst->obj) {
+    bool placeholder = gameplay && ghost_slot_has_standard_player_placeholder(slot);
+    if (gameplay && !placeholder && stateOld != NULL && stateOld != old && stateOld != inst->obj) {
         return NULL;
     }
-    if (gameplay && ghost_slot_has_standard_player_placeholder(slot)) {
+    if (placeholder) {
         // Level initialization creates a standard Mario object for every slot,
         // including slots with no connected player. Retire only that exact
         // unused placeholder; custom or connected player objects stay protected.
-        if (old == inst->obj || stateOld == inst->obj) { return NULL; }
+        if (inst->obj != NULL && (old == inst->obj || stateOld == inst->obj)) { return NULL; }
         if (old != NULL) { unload_object(old); }
         if (stateOld != NULL && stateOld != old) { unload_object(stateOld); }
     } else if (gameplay && old != NULL && old != inst->obj) {
