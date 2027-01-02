@@ -587,24 +587,20 @@ static bool ghost_current_slot_available(void) {
 }
 
 static bool ghost_player_slot_available(void) {
-    s32 current = ghost_player_index();
-    bool currentIsClone = gMarioStates[current].spawnInfo == &sGhostSpawnInfo;
-
-    // Visual-only playback does not own a gameplay player slot. Do not let an
-    // active visual ghost make the Blinx starter reject another unused slot
-    // when a real player occupies the current one. Gameplay playback and
-    // restored clone state retain their slot; never silently move either onto
-    // a real player. In particular, a new network connection stops playback safely.
-    bool gameplayPlayback = sLocal.green && (sLocal.playing || sLocal.obj != NULL);
-    if (gameplayPlayback || currentIsClone) {
+    // Active gameplay playback, including a pending respawn, retains its slot.
+    // Visual-only playback and stale private state do not reserve a slot.
+    bool gameplayPlayback = sLocal.green
+        && (sLocal.playing || sLocal.obj != NULL || sLocal.gameplayRespawnPending);
+    if (gameplayPlayback) {
         return ghost_current_slot_available();
     }
 
     // A restored snapshot can contain the clone in a non-default slot. Rebind
-    // to that private state before looking for a new free slot.
+    // to a usable private state, but skip stale states which now belong to a
+    // real player instead of rejecting every other free slot.
     for (s32 i = 1; i < MAX_PLAYERS; i++) {
         if (gMarioStates[i].spawnInfo != &sGhostSpawnInfo) { continue; }
-        if (!ghost_slot_available_at(i)) { return false; }
+        if (!ghost_slot_available_at(i)) { continue; }
         sLocal.gameplayPlayerIndex = i;
         return true;
     }
@@ -990,9 +986,17 @@ static void ghost_reset_gameplay(struct EmuGhostInstance *inst) {
                 continue;
             }
             // A private spawn-info pointer is ownership, but never clear a
-            // state which has been rebound to a different real object.
-            if (state->marioObj != NULL && obj != NULL && state->marioObj != obj
-                    && !ghost_object_is_gameplay_marker(state->marioObj)) {
+            // state which has been rebound to a real player. Also leave a
+            // different ghost object alone; it may be a restored alias.
+            bool realAlias = gNetworkPlayers[slot].connected
+                || (state->marioObj != NULL
+                    && !ghost_object_is_gameplay_marker(state->marioObj))
+                || (gMarioObjects[slot] != NULL
+                    && !ghost_object_is_gameplay_marker(gMarioObjects[slot]));
+            if (realAlias) { continue; }
+            if (obj != NULL
+                    && ((state->marioObj != NULL && state->marioObj != obj)
+                        || (gMarioObjects[slot] != NULL && gMarioObjects[slot] != obj))) {
                 continue;
             }
             ghost_clear_gameplay_contacts(state);
