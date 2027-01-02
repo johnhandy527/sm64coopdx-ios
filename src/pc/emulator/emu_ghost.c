@@ -559,6 +559,20 @@ static bool ghost_spawn_info_is_default(const struct MarioState *state, s32 inde
     return state->spawnInfo == NULL || state->spawnInfo == &gPlayerSpawnInfos[index];
 }
 
+static bool ghost_slot_has_real_player(s32 index) {
+    if (index <= 0 || index >= MAX_PLAYERS || gNetworkPlayers[index].connected) {
+        return true;
+    }
+    const struct MarioState *state = &gMarioStates[index];
+    const struct Object *obj = gMarioObjects[index];
+    if (obj != NULL && !ghost_object_is_gameplay_marker(obj)) { return true; }
+    if (state->marioObj != NULL && !ghost_object_is_gameplay_marker(state->marioObj)) {
+        return true;
+    }
+    return !ghost_spawn_info_is_default(state, index)
+        && state->spawnInfo != &sGhostSpawnInfo;
+}
+
 static bool ghost_slot_available_at(s32 index) {
     if (index <= 0 || index >= MAX_PLAYERS || gNetworkPlayers[index].connected) {
         return false;
@@ -587,12 +601,27 @@ static bool ghost_current_slot_available(void) {
 }
 
 static bool ghost_player_slot_available(void) {
+    s32 current = ghost_player_index();
+    bool currentIsClone = gMarioStates[current].spawnInfo == &sGhostSpawnInfo;
+
     // Active gameplay playback, including a pending respawn, retains its slot.
     // Visual-only playback and stale private state do not reserve a slot.
     bool gameplayPlayback = sLocal.green
         && (sLocal.playing || sLocal.obj != NULL || sLocal.gameplayRespawnPending);
+    bool ownedGameplay = sLocal.green && sLocal.count > 0 && currentIsClone;
     if (gameplayPlayback) {
         return ghost_current_slot_available();
+    }
+    // A hidden owned clone must not move onto a real player. Malformed stale
+    // private metadata, however, can be skipped in favor of a free slot.
+    if (ownedGameplay && ghost_slot_has_real_player(current)) {
+        return false;
+    }
+    // Keep a valid current clone binding, including when playback is hidden.
+    // For visual or cleared state, a stale or occupied binding falls through
+    // to another genuinely unused slot instead of failing immediately.
+    if (currentIsClone && ghost_current_slot_available()) {
+        return true;
     }
 
     // A restored snapshot can contain the clone in a non-default slot. Rebind
@@ -988,12 +1017,7 @@ static void ghost_reset_gameplay(struct EmuGhostInstance *inst) {
             // A private spawn-info pointer is ownership, but never clear a
             // state which has been rebound to a real player. Also leave a
             // different ghost object alone; it may be a restored alias.
-            bool realAlias = gNetworkPlayers[slot].connected
-                || (state->marioObj != NULL
-                    && !ghost_object_is_gameplay_marker(state->marioObj))
-                || (gMarioObjects[slot] != NULL
-                    && !ghost_object_is_gameplay_marker(gMarioObjects[slot]));
-            if (realAlias) { continue; }
+            if (ghost_slot_has_real_player(slot)) { continue; }
             if (obj != NULL
                     && ((state->marioObj != NULL && state->marioObj != obj)
                         || (gMarioObjects[slot] != NULL && gMarioObjects[slot] != obj))) {
