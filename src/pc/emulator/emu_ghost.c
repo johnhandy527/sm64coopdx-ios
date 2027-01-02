@@ -590,9 +590,13 @@ static bool ghost_player_slot_available(void) {
     s32 current = ghost_player_index();
     bool currentIsClone = gMarioStates[current].spawnInfo == &sGhostSpawnInfo;
 
-    // Once playback owns a slot, never silently move it to another player.
-    // In particular, a new network connection makes playback stop safely.
-    if (sLocal.playing || sLocal.obj != NULL || currentIsClone) {
+    // Visual-only playback does not own a gameplay player slot. Do not let an
+    // active visual ghost make the Blinx starter reject another unused slot
+    // when a real player occupies the current one. Gameplay playback and
+    // restored clone state retain their slot; never silently move either onto
+    // a real player. In particular, a new network connection stops playback safely.
+    bool gameplayPlayback = sLocal.green && (sLocal.playing || sLocal.obj != NULL);
+    if (gameplayPlayback || currentIsClone) {
         return ghost_current_slot_available();
     }
 
